@@ -14,7 +14,9 @@
     --sbc-berry: #46272d;
     --sbc-berry-border: #82525b;
     --sbc-berry-text: #ffdedb;
+    --sbc-ribbon: repeating-linear-gradient(135deg, #d38387 0 7px, #f2dbac 7px 13px, #79ab8c 13px 20px, #f2dbac 20px 26px);
     --sbc-garland-art: url("data:image/svg+xml;base64,__CHRISTMAS_GARLAND__");
+    --sbc-tree-art: url("data:image/svg+xml;base64,__CHRISTMAS_TREE__");
     --sbc-winter-art: url("data:image/svg+xml;base64,__WINTER_SCENE__");
     --sbc-snowflake-icon: url("data:image/svg+xml;base64,__SNOWFLAKE_ICON__");
 }
@@ -23,8 +25,8 @@
     position: relative;
     isolation: isolate;
     background:
-        radial-gradient(ellipse at 66% 0%, rgb(58 125 86 / 24%), transparent 50%),
-        radial-gradient(ellipse at 100% 5%, rgb(139 64 71 / 19%), transparent 30%),
+        radial-gradient(ellipse at 56% 0%, rgb(58 125 86 / 34%), transparent 55%),
+        radial-gradient(ellipse at 100% 15%, rgb(139 64 71 / 23%), transparent 38%),
         var(--sbc-canvas);
     color: var(--sbc-text);
 }
@@ -73,6 +75,7 @@
 }
 
 [data-testid="stMainBlockContainer"] {
+    container-type: inline-size;
     max-width: 1280px;
     padding: 4.5rem clamp(0.95rem, 3vw, 2.75rem) 3rem;
 }
@@ -81,15 +84,17 @@
     position: relative;
     display: grid;
     grid-template-columns: minmax(0, 1fr) auto;
-    align-items: center;
-    gap: 1rem;
-    min-height: 7.25rem;
+    align-items: end;
+    gap: clamp(0.65rem, 2vw, 1.5rem);
     margin-bottom: 0.45rem;
-    padding: 1.1rem 1.2rem 0.8rem;
+    padding: 1.5rem clamp(0.9rem, 2vw, 1.65rem) 1.05rem;
     overflow: hidden;
-    background: linear-gradient(108deg, #244538, #142b24 55%, #38292b 100%);
-    border: 1px solid #59705b;
-    border-radius: 16px;
+    background:
+        radial-gradient(ellipse at 74% 78%, rgb(246 191 106 / 17%), transparent 40%),
+        radial-gradient(ellipse at 100% 0%, #532e36, transparent 54%),
+        linear-gradient(110deg, #244b3c, #162e26 70%);
+    border: 1px solid #786f56;
+    border-radius: 18px;
     box-shadow: 0 14px 38px rgb(3 13 10 / 36%);
 }
 
@@ -97,9 +102,9 @@
     content: "";
     position: absolute;
     inset: 0 0 auto;
-    height: 42px;
-    background: var(--sbc-garland-art) center -2px / clamp(15rem, 25vw, 21rem) auto repeat-x;
-    opacity: 0.93;
+    height: 46px;
+    background: var(--sbc-garland-art) center -2px / clamp(16rem, 27vw, 23rem) auto repeat-x;
+    filter: drop-shadow(0 2px 5px rgb(237 192 118 / 32%));
     pointer-events: none;
 }
 
@@ -107,8 +112,8 @@
     content: "";
     position: absolute;
     inset: auto 0 0;
-    height: 2px;
-    background: linear-gradient(90deg, #c86a75, #ebca91 48%, #85b797);
+    height: 3px;
+    background: var(--sbc-ribbon);
     pointer-events: none;
 }
 
@@ -120,16 +125,25 @@
     position: relative;
     display: flex;
     align-items: center;
-    gap: clamp(0.6rem, 1.6vw, 1.25rem);
+    justify-content: space-between;
+    gap: clamp(0.4rem, 1.6vw, 1.25rem);
+    min-width: 0;
+    min-height: 10rem;
+}
+
+.sbc-brand-identity {
+    display: grid;
+    align-content: center;
+    justify-items: start;
+    gap: 0.8rem;
     min-width: 0;
 }
 
 .sbc-bank-mark {
-    flex: 0 1 11rem;
-    min-width: 6.5rem;
+    width: min(100%, 10rem);
     padding: 0.55rem 0.65rem;
     background: #fbfaf4;
-    border-radius: 9px;
+    border-radius: 8px;
 }
 
 .sbc-brand-logo {
@@ -139,27 +153,37 @@
 }
 
 .sbc-workspace-name {
-    flex: 1 1 auto;
     color: var(--sbc-text);
-    font-size: clamp(1rem, 1.75vw, 1.33rem);
-    font-weight: 720;
-    line-height: 1.2;
-    letter-spacing: -0.025em;
+    font-size: clamp(1.55rem, 3.8cqw, 2.7rem);
+    font-weight: 760;
+    line-height: 1.1;
+    letter-spacing: -0.035em;
+    text-wrap: balance;
 }
 
-.sbc-header-mascot {
-    flex: 0 0 116px;
-    height: 164px;
-    margin-block: -0.15rem;
+.sbc-header-art {
+    position: relative;
+    align-self: stretch;
+    flex: 0 0 clamp(8rem, 39%, 17rem);
+    margin-block-start: -1.5rem;
+    background:
+        var(--sbc-tree-art) right bottom / auto 88% no-repeat,
+        radial-gradient(circle at 65% 22%, #f4d18f 1px, transparent 2px),
+        radial-gradient(circle at 81% 12%, #fff2d2 1px, transparent 2px),
+        radial-gradient(circle at 45% 63%, #a4d8b8 1px, transparent 2px),
+        radial-gradient(circle at 24% 87%, #fff2d2 1px, transparent 2px);
     pointer-events: none;
     user-select: none;
 }
 
 .sbc-spiderman {
+    position: absolute;
+    inset: 0 auto 0 0;
     display: block;
-    width: 100%;
+    width: 51%;
     height: 100%;
     object-fit: contain;
+    object-position: top center;
     transform-origin: 50% 0;
 }
 
@@ -191,8 +215,8 @@
 }
 
 [data-testid="stMain"] h1 {
-    padding-top: 0.45rem;
-    padding-bottom: 0.15rem;
+    padding: 0.45rem 0 0.2rem 0.85rem;
+    background: linear-gradient(#edc98e, #d17d84) left center / 3px 70% no-repeat;
     font-size: clamp(1.85rem, 3.5vw, 2.65rem);
     font-weight: 750;
     line-height: 1.16;
@@ -220,6 +244,7 @@
 [data-testid="stSidebarHeader"] {
     height: auto;
     padding: 2.65rem 1.1rem 0.8rem;
+    background: var(--sbc-garland-art) center -0.15rem / 17rem auto repeat-x;
 }
 
 [data-testid="stSidebarLogo"] {
@@ -234,6 +259,19 @@
 
 [data-testid="stSidebarNav"] {
     padding-block: 0.35rem;
+}
+
+[data-testid="stSidebarNav"]::after {
+    content: "";
+    display: block;
+    height: clamp(7rem, 21vh, 11rem);
+    margin: 1.25rem 1rem 0.5rem;
+    background:
+        var(--sbc-winter-art) center 65% / cover no-repeat,
+        radial-gradient(ellipse at top left, #365846, #152c25 78%);
+    border: 1px solid var(--sbc-border-strong);
+    border-radius: 12px;
+    pointer-events: none;
 }
 
 [data-testid="stSidebarNav"] a {
@@ -253,8 +291,8 @@
 
 [data-testid="stSidebarNav"] a[aria-current="page"] {
     color: var(--sbc-text);
-    background: var(--sbc-raised);
-    border-color: var(--sbc-border-strong);
+    background: linear-gradient(110deg, #2b493b, #3e2b31);
+    border-color: #786f56;
     box-shadow: inset 3px 0 var(--sbc-gold);
 }
 
@@ -290,12 +328,23 @@
 }
 
 [data-testid="stFileUploaderDropzone"] {
+    position: relative;
     min-height: 5rem;
     gap: 0.9rem;
-    padding: 1rem;
-    background: linear-gradient(110deg, #203930, var(--sbc-surface));
+    padding: 1rem 1rem 1rem 1.2rem;
+    background: linear-gradient(110deg, #264437, var(--sbc-surface) 54%, #2c2328);
     border: 1px dashed var(--sbc-border-strong);
     border-radius: 12px;
+}
+
+[data-testid="stFileUploaderDropzone"]::before {
+    content: "";
+    position: absolute;
+    inset: 0.65rem auto 0.65rem 0.35rem;
+    width: 3px;
+    background: var(--sbc-ribbon);
+    border-radius: 2px;
+    pointer-events: none;
 }
 
 [data-testid="stFileUploaderDropzone"]:hover,
@@ -502,10 +551,39 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
     to { opacity: 1; }
 }
 
-@media (max-width: 920px) {
-    .sbc-header-mascot {
-        flex-basis: 92px;
-        height: 138px;
+@container (max-width: 36rem) {
+    [data-testid="stHorizontalBlock"].st-key-sbc_workspace_header {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0.65rem;
+        padding-block: 1.25rem 0.85rem;
+    }
+
+    .st-key-sbc_workspace_header::before {
+        height: 32px;
+        background-size: 15rem auto;
+    }
+
+    .sbc-brand-header {
+        min-height: 7rem;
+    }
+
+    .sbc-brand-identity {
+        gap: 0.6rem;
+    }
+
+    .sbc-bank-mark {
+        width: min(100%, 8.4rem);
+        padding: 0.35rem 0.45rem;
+    }
+
+    .sbc-header-art {
+        flex-basis: clamp(5.8rem, 41%, 10rem);
+        margin-block-start: -1.25rem;
+        background-size: min(69%, 5.5rem) auto, auto, auto, auto, auto;
+    }
+
+    .st-key-sbc_workspace_actions {
+        align-items: flex-start;
     }
 }
 
@@ -514,36 +592,9 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
         padding-top: 4.15rem;
     }
 
-    [data-testid="stHorizontalBlock"].st-key-sbc_workspace_header {
-        grid-template-columns: minmax(0, 1fr);
-        gap: 0.65rem;
-        padding: 1.2rem 0.8rem 0.8rem;
-    }
-
-    .st-key-sbc_workspace_header::before {
-        height: 24px;
-        background-size: 12rem auto;
-        opacity: 0.78;
-    }
-
-    .sbc-bank-mark {
-        flex: 0 1 8.8rem;
-        min-width: 6rem;
-        padding: 0.35rem 0.45rem;
-    }
-
-    .sbc-header-mascot {
-        flex-basis: clamp(3.25rem, 19vw, 4.75rem);
-        height: clamp(5.4rem, 32vw, 7.875rem);
-    }
-
-    .st-key-sbc_workspace_actions {
-        align-items: flex-start;
-    }
-
     [data-testid="stFileUploaderDropzone"] {
         gap: 0.65rem;
-        padding: 0.85rem;
+        padding: 0.85rem 0.85rem 0.85rem 1.05rem;
     }
 
     [data-testid="stMetric"] {

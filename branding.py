@@ -16,7 +16,7 @@ from upload_state import render_clear_all_files
 ASSETS_DIRECTORY = Path(__file__).resolve().parent / "assets"
 BANK_LOGO = ASSETS_DIRECTORY / "security-bank-logo.png"
 BANK_ICON = ASSETS_DIRECTORY / "security-bank-icon.png"
-WORKSPACE_THEME_VERSION = 1
+WORKSPACE_THEME_VERSION = 2
 # Keep the theme markers used by startup checks in deployed versions.
 CHRISTMAS_THEME_VERSION = WORKSPACE_THEME_VERSION
 SNOWFALL_VERSION = WORKSPACE_THEME_VERSION
@@ -33,6 +33,7 @@ def _asset_data(filename: str) -> str:
 def _theme_styles() -> str:
     styles = (ASSETS_DIRECTORY / "security-bank.css").read_text(encoding="utf-8")
     styles = styles.replace("__CHRISTMAS_GARLAND__", _asset_data("christmas-garland.svg"))
+    styles = styles.replace("__CHRISTMAS_TREE__", _asset_data("christmas-tree.svg"))
     styles = styles.replace("__WINTER_SCENE__", _asset_data("christmas-winter.svg"))
     return styles.replace("__SNOWFLAKE_ICON__", _asset_data("christmas-snowflake.svg"))
 
@@ -58,11 +59,13 @@ def render_bank_branding() -> None:
     with st.container(key="sbc_workspace_header", horizontal=True, vertical_alignment="center", gap="medium"):
         st.html(
             '<div class="sbc-brand-header">'
+            '<div class="sbc-brand-identity">'
             '<div class="sbc-bank-mark">'
             f'<img src="data:image/png;base64,{_asset_data("security-bank-logo.png")}" alt="Security Bank" class="sbc-brand-logo">'
             '</div>'
             '<span class="sbc-workspace-name">Blasting Automation</span>'
-            '<div class="sbc-header-mascot" aria-hidden="true">'
+            '</div>'
+            '<div class="sbc-header-art" aria-hidden="true">'
             f'<img src="data:image/svg+xml;base64,{_asset_data("christmas-spiderman.svg")}" alt="" class="sbc-spiderman">'
             '</div>'
             '</div>'
