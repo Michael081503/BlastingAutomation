@@ -126,6 +126,80 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
         self.assertEqual(len(result.records), 2)
         self.assertEqual(result.sheet, "mc4_emails")
 
+    def test_email_upload_errors_keep_sms_available_and_history_reuses_customer_data(self):
+        from openpyxl import Workbook
+        from streamlit.testing.v1 import AppTest
+        from zipfile import ZipFile
+
+        class Upload(BytesIO):
+            def __init__(self, name, data):
+                super().__init__(data)
+                self.name = name
+
+        book = Workbook()
+        book.active.append(("sender", "Campaign", "Date_created"))
+        for index in range(500):
+            book.active.append((f"customer{index}@example.com", "SBC Level 1", "2026-11-30"))
+        original = BytesIO()
+        book.save(original)
+        book.close()
+        damaged = BytesIO()
+        with ZipFile(original) as source, ZipFile(damaged, "w") as target:
+            for item in source.infolist():
+                data = source.read(item)
+                if item.filename == "xl/worksheets/sheet1.xml":
+                    data = data.replace(b"</sheetData>", b"<bad></sheetData>")
+                target.writestr(item, data)
+
+        phone_data = csv_bytes(("Phone", "Campaign"), [("09171234567", "SBC Level 1")])
+        uploads = {
+            "inbound_reply_sms_1_upload": Upload("sms-agent.csv", phone_data),
+            "inbound_reply_sms_2_upload": Upload("sms-customer.csv", phone_data),
+            "inbound_reply_email_2_upload": Upload("DC.xlsx", original.getvalue()),
+        }
+        with patch("branding.render_bank_branding"), \
+                patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
+                patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: uploads.get(kwargs["key"])):
+            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            customer_source = app.session_state["inbound_reply_email_result"]["report"].dc
+            sms_report = app.session_state["inbound_reply_sms_result"]["report"]
+
+            uploads["inbound_reply_email_1_upload"] = Upload("history.csv", csv_bytes(
+                ("email", "sent", "Date"), [("customer0@example.com", "Sent reply", "2026-12-01")],
+            ))
+            app.run(timeout=20)
+            self.assertFalse(app.exception)
+            report = app.session_state["inbound_reply_email_result"]["report"]
+            self.assertIs(report.dc, customer_source)
+            self.assertEqual(report.totals.agent_replied, 0)
+            self.assertTrue(any("no dates in common" in message.value for message in app.info))
+
+            uploads["inbound_reply_email_2_upload"] = Upload("DC.xlsx", damaged.getvalue())
+            app.run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertIn("DC.xlsx: the Excel worksheet could not be read", app.error[0].value)
+            self.assertNotIn("report", app.session_state["inbound_reply_email_result"])
+            self.assertIs(app.session_state["inbound_reply_sms_result"]["report"], sms_report)
+
+    def test_duplicate_customer_rows_keep_dates_and_workbook_placements(self):
+        from inbound_reply_page import read_email_customers
+
+        headers = ("sender", "Campaign", "Date_created", "body", "Reporting Campaign", "Lookup Status")
+        dc = read_email_customers([("DC.csv", csv_bytes(headers, [
+            ("customer@example.com", "Source Campaign", "2026-11-30", "Original body", "", ""),
+            ("customer@example.com", "Source Campaign", "2026-12-01", "Later body", "SBC B2", "Matched"),
+        ]))], None)
+        history = read_email_source("history.csv", csv_bytes(("email", "sent", "Date"), [
+            ("customer@example.com", "Sent reply", "2026-12-01"),
+        ]), kind="history")
+        report = match_email_sources(dc, history)
+        self.assertEqual(len(dc.records), 2)
+        self.assertEqual(report.accounts[0].source_values[3], "Original body")
+        self.assertIsNone(dc.records[1].source_values[3])
+        self.assertEqual([(row.campaign, row.agent_replied) for row in report.campaigns], [("SBC B2", 1)])
+
     def test_dc_lookup_prefers_the_table_with_campaign_over_sender_only_review_sheets(self):
         from openpyxl import Workbook
 

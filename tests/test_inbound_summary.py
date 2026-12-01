@@ -324,6 +324,7 @@ class GroupedSummaryTests(unittest.TestCase):
             self.assertGreater(len(parts), 1)
             self.assertEqual("".join(part.value for part in parts), body)
             for part in parts:
+                self.assertIn(f"B{part.row}:E{part.row}", sheet.merged_cells)
                 self.assertTrue(part.alignment.wrap_text)
                 self.assertEqual(part.data_type, "s")
                 self.assertLessEqual(sheet.row_dimensions[part.row].height, 409)

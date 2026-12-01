@@ -654,6 +654,7 @@ def _report_text_parts(text: str) -> list[tuple[str, int]]:
 def _add_report_text_continuations(sheet, text_sheet, full_text: dict[tuple[int, int], str]) -> None:
     from openpyxl.styles import Alignment, Font, PatternFill
     from openpyxl.utils.cell import quote_sheetname
+    from openpyxl.worksheet.cell_range import CellRange
     from openpyxl.worksheet.hyperlink import Hyperlink
 
     wrap = Alignment(vertical="top", wrap_text=True)
@@ -678,7 +679,9 @@ def _add_report_text_continuations(sheet, text_sheet, full_text: dict[tuple[int,
             link.alignment = wrap
             link.hyperlink = Hyperlink(ref=link.coordinate, location=f"{source_location}!{source.coordinate}",
                                        tooltip="Back to the account cell")
-            text_sheet.merge_cells(start_row=row, start_column=2, end_row=row, end_column=5)
+            # Each continuation uses a new row with empty cells after column B.
+            # Register the disjoint range without searching every earlier merge.
+            text_sheet.merged_cells.ranges.add(CellRange(min_row=row, min_col=2, max_row=row, max_col=5))
             message = text_sheet.cell(row, 2, part)
             message.data_type = "s"
             message.alignment = wrap

@@ -8,6 +8,9 @@ from dataclasses import dataclass, replace
 from datetime import date
 from io import BytesIO, StringIO
 from pathlib import Path
+from xml.etree.ElementTree import ParseError
+from zipfile import BadZipFile
+from zlib import error as ZlibError
 
 from email_validation import validated_email
 from inbound_reply import (
@@ -17,7 +20,7 @@ from inbound_reply import (
 )
 
 
-EMAIL_REPLY_VERSION = 12
+EMAIL_REPLY_VERSION = 13
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 
 
@@ -108,7 +111,8 @@ def _positions(row, kind: str, *, require_campaign: bool = True) -> dict[str, in
     return result
 
 
-def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: bool = True) -> EmailSource:
+def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: bool,
+               retain_duplicate_details: bool) -> EmailSource:
     rows = iter(rows)
     positions = None
     for _ in range(50):
@@ -123,6 +127,9 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         raise InboundReplyError(f"{filename}: expected {expected} columns for this Email upload.")
     headers = tuple(str(value) if value is not None else "" for value in row)
     has_reply_dates = "reply_date" in positions
+    placement_columns = {index for index, header in enumerate(headers)
+                         if header_key(header) in {"reportingcampaign", "lookupstatus"}}
+    detail_keys = set()
     records = []
     excluded = 0
     sbf_rows_excluded = 0
@@ -138,16 +145,30 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         if not email:
             excluded += 1
             continue
+        campaign = inbound_campaign_label(campaign)
+        source_values = tuple(row)
+        if kind == "dc" and not retain_duplicate_details:
+            # Exports use the first row per sender and campaign. Later rows can
+            # still determine the reply day or contribute embedded placements.
+            key = (email, normalized_campaign(campaign))
+            if key in detail_keys:
+                source_values = ()
+                if placement_columns:
+                    source_values = tuple(value if index in placement_columns else None
+                                          for index, value in enumerate(row))
+            else:
+                detail_keys.add(key)
         records.append(EmailRecord(
-            email, inbound_campaign_label(campaign),
-            bool(str(values.get("sent") or "").strip()), str(values.get("agent") or "").strip(), tuple(row),
+            email, campaign,
+            bool(str(values.get("sent") or "").strip()), str(values.get("agent") or "").strip(), source_values,
             reply_day(values.get("reply_date")), undated_source=not has_reply_dates,
         ))
     return EmailSource(filename, headers, tuple(records), excluded, sheet, has_reply_dates=has_reply_dates,
                        sbf_rows_excluded=sbf_rows_excluded)
 
 
-def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign: bool = True) -> EmailSource:
+def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign: bool = True,
+                      retain_duplicate_details: bool = True) -> EmailSource:
     if kind not in {"dc", "history"}:
         raise InboundReplyError("Choose DC Checking or Email History for this upload.")
     extension = Path(filename).suffix.casefold()
@@ -165,7 +186,7 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
         try:
             delimiter = inbound_csv_delimiter(text)
             return _read_rows(csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True), filename, kind, "CSV",
-                              require_campaign=require_campaign)
+                              require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)
         except csv.Error as error:
             raise InboundReplyError(f"{filename}: the CSV contains an incomplete quoted field.") from error
     if extension != ".xlsx":
@@ -173,6 +194,8 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
     from openpyxl import load_workbook
     try:
         workbook = load_workbook(BytesIO(data), read_only=True, data_only=True)
+    except MemoryError as error:
+        raise InboundReplyError(f"{filename}: the Excel workbook is too large to read with the available memory.") from error
     except Exception as error:
         raise InboundReplyError(f"{filename}: the Excel workbook could not be opened.") from error
     try:
@@ -193,7 +216,15 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
             raise InboundReplyError(f"{filename}: expected one matching data worksheet for this Email upload.")
         sheet = candidates[0]
         return _read_rows(sheet.iter_rows(values_only=True), filename, kind, sheet.title,
-                          require_campaign=require_campaign)
+                          require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)
+    except InboundReplyError:
+        raise
+    except MemoryError as error:
+        raise InboundReplyError(f"{filename}: the Excel workbook is too large to read with the available memory.") from error
+    except (BadZipFile, EOFError, IndexError, OSError, ParseError, ValueError, ZlibError) as error:
+        raise InboundReplyError(
+            f"{filename}: the Excel worksheet could not be read. Save a new copy and upload it again."
+        ) from error
     finally:
         workbook.close()
 

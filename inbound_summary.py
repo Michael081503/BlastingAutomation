@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from collections import Counter
+from copy import copy
 from datetime import date, datetime
 from io import BytesIO
+from shutil import copyfileobj
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
@@ -211,15 +213,16 @@ def _cache_summary_formulas(workbook: BytesIO, values: dict[str, int | float]) -
     output = BytesIO()
     with ZipFile(workbook) as original, ZipFile(output, "w") as updated:
         for member in original.infolist():
-            data = original.read(member)
             if member.filename == "xl/worksheets/sheet1.xml":
-                summary = ElementTree.fromstring(data)
+                summary = ElementTree.fromstring(original.read(member))
                 for cell in summary.iterfind("{*}sheetData/{*}row/{*}c"):
                     value = values.get(cell.get("r"))
                     if value is not None:
                         cell.find("{*}v").text = str(value)
-                data = ElementTree.tostring(summary, encoding="utf-8")
-            updated.writestr(member, data)
+                updated.writestr(member, ElementTree.tostring(summary, encoding="utf-8"))
+            else:
+                with original.open(member) as source, updated.open(copy(member), "w") as destination:
+                    copyfileobj(source, destination)
     return output.getvalue()
 
 

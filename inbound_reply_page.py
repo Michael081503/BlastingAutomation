@@ -32,7 +32,7 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 33
+INBOUND_REPLY_PAGE_VERSION = 34
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
 VIBER_MATCHING_PAGE_VERSION = 4
 EMAIL_MATCHING_PAGE_VERSION = 1
@@ -230,20 +230,31 @@ def render_campaign_lookup(uploads) -> EmailCampaignLookup | None:
 
 
 def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLookup | None = None) -> EmailReplyReport | None:
+    cache_key = "inbound_reply_email_result"
     if not dc_uploads:
-        st.session_state.pop("inbound_reply_email_result", None)
+        st.session_state.pop(cache_key, None)
         return None
     history_files, dc_files = upload_contents(history_uploads), upload_contents(dc_uploads)
     history_signature, dc_signature = upload_signature(history_files), upload_signature(dc_files)
-    signature = (PL_RECOVERY_LOOKUP_VERSION, EMAIL_REPLY_VERSION, history_signature, dc_signature,
-                 lookup.signature if lookup is not None else None)
-    cached = st.session_state.get("inbound_reply_email_result")
-    if cached is None or cached["signature"] != signature:
-        cached = {"signature": signature}
-        try:
-            dc = read_email_customers(dc_files, lookup)
-        except InboundReplyError as error:
-            cached["error"] = str(error)
+    customer_signature = (PL_RECOVERY_LOOKUP_VERSION, EMAIL_REPLY_VERSION, dc_signature,
+                          lookup.signature if lookup is not None else None)
+    signature = (customer_signature, history_signature)
+    cached = st.session_state.get(cache_key, {})
+    if cached.get("signature") != signature:
+        customers = cached.get("customers", {})
+        if customers.get("signature") != customer_signature:
+            # Release the previous customer report before reading its replacement.
+            st.session_state.pop(cache_key, None)
+            del cached
+            customers = {"signature": customer_signature}
+            try:
+                with st.spinner("Reading Email customer files…"):
+                    customers["source"] = read_email_customers(dc_files, lookup)
+            except InboundReplyError as error:
+                customers["error"] = str(error)
+        cached = {"signature": signature, "customers": customers}
+        if "error" in customers:
+            cached["error"] = customers["error"]
         else:
             history = None
             if history_files:
@@ -256,15 +267,16 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
                                                    for name, data in history_files])
                 except InboundReplyError as error:
                     cached["error"] = str(error)
-            cached["report"] = match_email_sources(dc, history)
-        st.session_state["inbound_reply_email_result"] = cached
+            cached["report"] = match_email_sources(customers["source"], history)
+        st.session_state[cache_key] = cached
     if "error" in cached:
         st.error(cached["error"])
     return cached.get("report")
 
 
 def read_email_customers(files, lookup: EmailCampaignLookup | None) -> EmailSource:
-    sources = [read_email_source(name, data, kind="dc", require_campaign=False) for name, data in files]
+    sources = [read_email_source(name, data, kind="dc", require_campaign=False, retain_duplicate_details=False)
+               for name, data in files]
     if lookup is not None:
         return apply_email_campaign_lookup(merge_email_sources(sources), lookup)
     return merge_email_sources([apply_email_campaign_lookup(source, None) for source in sources])
@@ -346,12 +358,12 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
             source = report.dc if channel == "EMAIL" else report.message_logs
             if source.unmatched_records:
                 unmatched[channel] = source
-        elif uploads:
+        elif uploads and channel != "EMAIL":
             sources.append((channel, upload_contents(uploads)))
     if not sources:
         st.session_state.pop("inbound_reply_campaign_labels", None)
         return (), unmatched
-    signature = (PL_RECOVERY_LOOKUP_VERSION, VIBER_REPLY_VERSION, EMAIL_REPLY_VERSION, EMAIL_CAMPAIGN_LOOKUP_VERSION,
+    signature = (PL_RECOVERY_LOOKUP_VERSION, VIBER_REPLY_VERSION, EMAIL_CAMPAIGN_LOOKUP_VERSION,
                  SMS_CLIENT_TOUCH_VERSION, PHONE_CAMPAIGN_LOOKUP_VERSION,
                  email_lookup.signature if email_lookup is not None else None,
                  tuple((channel, upload_signature(files)) for channel, files in sources))
@@ -361,15 +373,11 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
         pending_unmatched = {}
         for channel, files in sources:
             try:
-                if channel == "EMAIL":
-                    source = read_email_customers(files, email_lookup)
-                    labels.extend(record.campaign for record in source.records)
-                else:
-                    source = read_phone_customers(files, sms=channel == "SMS")
-                    if email_lookup is not None:
-                        source = apply_phone_campaign_lookup(source, email_lookup)
-                    labels.extend(record.campaign for record in source.records
-                                  if source.layout == "client" or normalized_phone(record.phone))
+                source = read_phone_customers(files, sms=channel == "SMS")
+                if email_lookup is not None:
+                    source = apply_phone_campaign_lookup(source, email_lookup)
+                labels.extend(record.campaign for record in source.records
+                              if source.layout == "client" or normalized_phone(record.phone))
             except InboundReplyError:
                 continue  # Full-pair preparation displays input errors.
             if source.unmatched_records:
@@ -459,6 +467,12 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
         if report.dc.excluded_rows:
             st.warning(f"Skipped {report.dc.excluded_rows:,} rows with blank or invalid email addresses.")
         return
+    if totals.agent_replied == 0 and report.dc.has_reply_dates and report.history.has_reply_dates:
+        customer_days = {row.reply_day for row in report.dc.records if row.reply_day is not None}
+        sent_days = {row.reply_day for row in report.history.records if row.sent and row.reply_day is not None}
+        if customer_days and sent_days and customer_days.isdisjoint(sent_days):
+            st.info("The customer emails and sent agent replies have no dates in common. "
+                    "Same-day matching found zero agent replies.")
     st.subheader("Email unreplied accounts by campaign")
     rows = "".join(f"<tr><td>{escape(campaign.campaign)}</td><td>{campaign.awaiting_reply:,}</td></tr>"
                    for campaign in report.campaigns)
