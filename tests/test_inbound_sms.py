@@ -46,10 +46,13 @@ class SmsOutputTests(unittest.TestCase):
             ("Comparison", [("Client", "Account No.", "Phone Number"), ("Sample", "0999", "09991234567")]),
             ("Incoming", [client_headers,
                           ("2026-11-24", "One", "SBC CARDS B2", "0001", "09171234567", first_message),
-                          ("2026-11-24", "One", "SBC CARDS L1", "0001", "09181234567", "Repeated account"),
                           ("2026-11-24", "Two", "SBC CARDS L1", "0002", "+63 9171234567", "Shared phone"),
-                          ("2026-11-24", "Three", "SBC CARDS L1", "0003", "09191234567", "Third account")]),
+                         ]),
         ]))
+        more_clients = Upload("CLIENT 2.xlsx", workbook_bytes([("Incoming", [client_headers,
+            ("2026-11-24", "One", "SBC CARDS L1", "0001", "09181234567", "Repeated account"),
+            ("2026-11-24", "Three", "SBC CARDS L1", "0003", "09191234567", "Third account"),
+        ])]))
         first = Upload("AGENT TOUCH RECO.xlsx", workbook_bytes([("Calls", [agent_headers,
             ("Outgoing Call", "One", "SBC CARDS B2", "0001", "09341234567"),
             ("Outgoing Call", "One", "SBC CARDS B2", "0001", "09341234567"),
@@ -61,7 +64,8 @@ class SmsOutputTests(unittest.TestCase):
         replies = Upload("sms-replies.csv", csv_bytes(("Phone", "Account No.", "Timestamp"), [
             ("09191234567", "", "2026-11-24 15:00"), ("09171234567", "0001", "2026-11-25 09:00"),
         ]))
-        uploads = {"inbound_reply_sms_1_upload": [first, second, replies], "inbound_reply_sms_2_upload": clients}
+        uploads = {"inbound_reply_sms_1_upload": [first, second, replies],
+                   "inbound_reply_sms_2_upload": [clients, more_clients]}
         with patch("branding.render_bank_branding"), \
                 patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
                 patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: uploads.get(kwargs["key"])), \

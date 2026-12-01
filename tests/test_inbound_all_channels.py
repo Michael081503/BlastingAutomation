@@ -28,6 +28,80 @@ class Upload(BytesIO):
         self.name = name
 
 
+class MultipleReplyUploadTests(unittest.TestCase):
+    def test_all_channels_combine_agent_and_customer_files(self):
+        from streamlit.testing.v1 import AppTest
+        from upload_state import render_clear_all_files
+
+        uploads = {}
+        for channel in ("sms", "viber", "email"):
+            email = channel == "email"
+            first, late, second, pending = (
+                ("ana@example.com", "ben@example.com", "cara@example.com", "dan@example.com") if email else
+                ("09171234567", "09181234567", "09191234567", "09201234567")
+            )
+            customer_header = "sender" if email else "Phone"
+            agent_header = ("email", "sent") if email else ("Phone", "Campaign")
+            agent_value = "Sent" if email else "A"
+            uploads[f"inbound_reply_{channel}_1_upload"] = [
+                Upload("agents.csv", csv_bytes((*agent_header, "Date"), [
+                    (first, agent_value, "2026-11-24"), (late, agent_value, "2026-11-25"),
+                ])),
+                Upload("agents.xlsx", workbook_bytes([("Replies", [agent_header, (second, agent_value)])])),
+            ]
+            uploads[f"inbound_reply_{channel}_2_upload"] = [
+                Upload("customers.csv", csv_bytes((customer_header, "Campaign", "Date"), [
+                    (first, "A", "2026-11-24"), (late, "A", "2026-11-24"),
+                ])),
+                Upload("customers.xlsx", workbook_bytes([("Replies", [
+                    ("Date", "Notes", customer_header, "Campaign"),
+                    ("2026-11-24", "Duplicate", first, "A"),
+                    ("2026-11-24", "Matched from second file", second, "A"),
+                    ("2026-11-24", "Pending from second file", pending, "A"),
+                ])])),
+            ]
+
+        with patch("branding.render_bank_branding", side_effect=render_clear_all_files), \
+                patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
+                patch("streamlit.file_uploader", side_effect=lambda label, **kw: uploads.get(kw["key"])) as uploader, \
+                patch("streamlit.download_button") as downloads:
+            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            for call in uploader.call_args_list:
+                if call.kwargs["key"] in uploads:
+                    self.assertTrue(call.kwargs["accept_multiple_files"])
+            for channel in ("sms", "viber", "email"):
+                totals = app.session_state[f"inbound_reply_{channel}_result"]["report"].totals
+                self.assertEqual((totals.unique_people, totals.agent_replied, totals.awaiting_reply), (4, 2, 2))
+            call = next(call for call in downloads.call_args_list
+                        if call.kwargs.get("key") == "inbound_reply_summary_download")
+            book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
+            try:
+                for name, contact in (("SMS", "09201234567"), ("Viber", "09201234567"), ("Email", "dan@example.com")):
+                    sheet = book[f"{name} Unreplied"]
+                    headers, _, pending_row = list(sheet.values)[2:]
+                    self.assertEqual(sheet["B2"].value, 2)
+                    self.assertEqual(pending_row[headers.index("Source: Notes")], "Pending from second file")
+                    self.assertEqual(pending_row[headers.index("Source: sender" if name == "Email" else "Source: Phone")],
+                                     contact)
+            finally:
+                book.close()
+
+            uploads["inbound_reply_sms_2_upload"].pop()
+            uploads["inbound_reply_viber_1_upload"][1] = Upload("agents.xlsx", b"broken")
+            app.run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertTrue(any("agents.xlsx" in error.value for error in app.error))
+            self.assertNotIn("report", app.session_state["inbound_reply_viber_result"])
+            self.assertEqual(app.session_state["inbound_reply_sms_result"]["report"].totals.unique_people, 2)
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            for channel in ("sms", "viber", "email"):
+                self.assertNotIn(f"inbound_reply_{channel}_result", app.session_state)
+
+
 def all_channel_uploads(level="Level 1"):
     names = ("ana", "ben", "cara", "dan", "ella", "fran", "gina", "hugo", "iris", "unknown")
     phones = {name: f"09{17 + index}1234567" for index, name in enumerate(names)}

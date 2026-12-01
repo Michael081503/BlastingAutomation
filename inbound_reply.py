@@ -15,8 +15,8 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 11
-SMS_CLIENT_TOUCH_VERSION = 3
+VIBER_REPLY_VERSION = 12
+SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
 CAMPAIGN_COLUMN_ALIASES_VERSION = 1
@@ -155,6 +155,7 @@ class ReplyRecord:
     placement_phone: str = ""
     placement_issue: str = ""
     reply_days: frozenset[date] = frozenset()
+    undated_source: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,6 +274,7 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
         expected = "Phone and Bank Campaign" if require_campaign else "Phone"
         raise InboundReplyError(f"{filename}: expected {expected} headers. Client Name or Contact Name is optional.")
     positions, layout = header
+    has_reply_dates = "reply_date" in positions
     headers = tuple(str(value) if value is not None else "" for value in row)
     records = []
     excluded = 0
@@ -293,9 +295,10 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
             values.get("name", ""), values["phone"], inbound_campaign_label(campaign),
             values.get("message_type", ""), tuple(row), values.get("account", ""),
             reply_days=frozenset((day,)) if day is not None else frozenset(),
+            undated_source=not has_reply_dates,
         ))
     source = ReplySource(filename, tuple(records), excluded, sheet, headers, layout=layout,
-                         has_reply_dates="reply_date" in positions)
+                         has_reply_dates=has_reply_dates)
     return deduplicate_client_accounts(source) if layout == "client" else source
 
 
@@ -363,9 +366,50 @@ def client_account_key(row: ReplyRecord) -> tuple[str, str]:
     return ("account", row.account.casefold()) if row.account else ("phone", normalized_phone(row.phone))
 
 
+def combine_reply_rows(sources):
+    """Align original fields by header and occurrence across uploaded files."""
+    columns = {}
+    mappings = []
+    for source in sources:
+        headers = source.headers[:-1] if source.lookup_applied else source.headers
+        occurrences = Counter()
+        mapping = []
+        for header in headers:
+            field = (header, occurrences[header])
+            mapping.append(columns.setdefault(field, len(columns)))
+            occurrences[header] += 1
+        mappings.append(mapping)
+
+    headers = tuple(header for header, _ in columns)
+    lookup_column = any(source.lookup_applied for source in sources)
+    if lookup_column:
+        lookup_header = "Lookup Campaign"
+        while lookup_header in headers:
+            lookup_header += " (lookup)"
+        headers += (lookup_header,)
+
+    def aligned_rows(rows, mapping):
+        if mapping == list(range(len(headers))):
+            yield from rows
+            return
+        for row in rows:
+            values = [None] * len(headers)
+            for index, value in zip(mapping, row.source_values):
+                values[index] = value
+            yield replace(row, source_values=tuple(values))
+
+    records, unmatched = [], []
+    for source, mapping in zip(sources, mappings):
+        record_mapping = [*mapping, len(headers) - 1] if source.lookup_applied else mapping
+        records.extend(aligned_rows(source.records, record_mapping))
+        unmatched.extend(aligned_rows(source.unmatched_records, mapping))
+    return headers, tuple(records), tuple(unmatched)
+
+
 def deduplicate_client_accounts(source: ReplySource) -> ReplySource:
     """Keep the first client row and retain each account's phones for placement lookup."""
-    identified_phones = {normalized_phone(row.phone) for row in source.records if row.account}
+    identified_phones = {phone for row in source.records if row.account
+                         for phone in row.lookup_phones or (normalized_phone(row.phone),)}
     unique = {}
     phones = defaultdict(dict)
     skipped = duplicates = 0
@@ -380,7 +424,8 @@ def deduplicate_client_accounts(source: ReplySource) -> ReplySource:
                 duplicates += 1
                 first = unique[key]
                 campaign = PL_RECOVERY_CAMPAIGN if row.campaign == PL_RECOVERY_CAMPAIGN else first.campaign
-                unique[key] = replace(first, campaign=campaign, reply_days=first.reply_days | row.reply_days)
+                unique[key] = replace(first, campaign=campaign, reply_days=first.reply_days | row.reply_days,
+                                      undated_source=first.undated_source or row.undated_source)
             else:
                 unique[key] = row
             for phone in row.lookup_phones or (normalized_phone(row.phone),):
@@ -391,16 +436,17 @@ def deduplicate_client_accounts(source: ReplySource) -> ReplySource:
                    excluded_rows=source.excluded_rows + skipped, duplicate_rows=source.duplicate_rows + duplicates)
 
 
-def _client_activity(source: ReplySource) -> dict[tuple[str, str], set[date]]:
+def _client_activity(source: ReplySource) -> dict[tuple[str, str], set[date | None]]:
     activity = defaultdict(set)
     for row in source.records:
+        days = row.reply_days if source.has_reply_dates and not row.undated_source else (None,)
         if row.account:
-            activity["account", row.account.casefold()].update(row.reply_days)
+            activity["account", row.account.casefold()].update(days)
         phone = normalized_phone(row.phone)
         if phone:
-            activity["phone", phone].update(row.reply_days)
+            activity["phone", phone].update(days)
             if not row.account:
-                activity["phone without account", phone].update(row.reply_days)
+                activity["phone without account", phone].update(days)
     return activity
 
 
@@ -408,7 +454,6 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
     """Match outgoing calls and SMS replies to the deduplicated Client list."""
     touch_activity = _client_activity(touches)
     reply_activity = _client_activity(replies)
-    same_day = clients.has_reply_dates and replies.has_reply_dates
     client_phones = Counter(phone for row in clients.records
                             for phone in row.lookup_phones or (normalized_phone(row.phone),))
     people, outcomes, groups = [], [], defaultdict(list)
@@ -421,8 +466,11 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
             keys.append(("account", row.account.casefold()))
         touched = any(key in touch_activity for key in keys)
         matched = any(key in reply_activity for key in keys)
-        replied = (any(row.reply_days.intersection(reply_activity.get(key, ())) for key in keys)
-                   if same_day else matched)
+        if matched and clients.has_reply_dates and not row.undated_source:
+            replied = any(None in (days := reply_activity.get(key, ())) or not row.reply_days.isdisjoint(days)
+                          for key in keys)
+        else:
+            replied = matched
         key = normalized_campaign(row.campaign)
         person = MatchedPerson(row.name or row.account or phone, {phone} if phone else set(), {
             key: {"label": row.campaign, "message_logs": 1, "campaign_replies": int(matched), "agent_replied": replied},
@@ -474,8 +522,8 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
                 "label": campaign_labels[campaign_key], "message_logs": 0, "campaign_replies": 0,
             })
             group[source_name] += 1
-            if same_day and row.reply_days:
-                days[source_name][identity, campaign_key].update(row.reply_days)
+            if same_day:
+                days[source_name][identity, campaign_key].update((None,) if row.undated_source else row.reply_days)
     if match_mode == "phone":
         customer_source = next(source for source in SOURCE_NAMES if source != agent_replied_source)
         customers = {}
@@ -484,8 +532,10 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
             if same_day:
                 for key, group in person.campaigns.items():
                     match_key = (identity, key)
-                    group["agent_replied"] = not days[customer_source].get(match_key, set()).isdisjoint(
-                        days[agent_replied_source].get(match_key, ()))
+                    customer_days = days[customer_source].get(match_key, set())
+                    agent_days = days[agent_replied_source].get(match_key, ())
+                    group["agent_replied"] = bool(group[agent_replied_source]) and (
+                        None in customer_days or None in agent_days or not customer_days.isdisjoint(agent_days))
             if person.campaigns:
                 customers[identity] = person
         people = customers
