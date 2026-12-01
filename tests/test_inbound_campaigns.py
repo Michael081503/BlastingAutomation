@@ -41,16 +41,17 @@ class CampaignColumnTests(unittest.TestCase):
                     ("02", "Pending", "09171234567", "SBC Cards B2"),
                     ("03", "Replied", "09181234567", "SBC Cards B2"),
                     ("04", "SBF only", "09191234567", "mc4_sbf_pl"),
+                    ("07", "Replied", "09181234567", "SBC B2"),
                 ]))
                 agents = read_reply_source(f"agents.{extension}", data(phone_headers, [
                     ("05", "Pending", "09171234567", "MC4-sbf-PL"),
-                    ("06", "Replied", "09181234567", "SBC Cards B2"),
+                    ("06", "Replied", "09181234567", "SBC B2"),
                 ]))
                 phones = match_viber_sources(customers, agents, agent_replied_source="campaign_replies", match_mode="phone")
                 dc = read_email_source(f"dc.{extension}", data(("ID", "sender", "Campaign"), [
                     ("01", "pending@example.com", "MC4 SBF PL EMAIL INBOUND"),
-                    ("02", "pending@example.com", "SBC Cards B2"),
-                    ("03", "replied@example.com", "SBC Cards B2"),
+                    ("02", "pending@example.com", "SBC B2"),
+                    ("03", "replied@example.com", "SBC B2"),
                     ("04", "sbf@example.com", "mc4_sbf_pl"),
                 ]), kind="dc")
                 history = read_email_source(f"history.{extension}", data(("email", "sent", "Campaign"), [

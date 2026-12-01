@@ -264,7 +264,7 @@ class CampaignLookupPageTests(unittest.TestCase):
             report = app.session_state["inbound_reply_email_result"]["report"]
             self.assertTrue(report.dc.workbook_placements)
             self.assertEqual([(row.campaign, row.unique_people) for row in report.campaigns],
-                             [("PL RECOVERY", 1), ("SBC B2", 1), ("SBC Level 6", 1), ("sblegal", 1)])
+                             [("PL RECOVERY", 1), ("SBC Cards B2", 1), ("SBC Level 6", 1), ("sblegal", 1)])
             self.assertEqual(report.dc.unmatched_addresses, 1)
             call = next(call for call in downloads.call_args_list
                         if call.kwargs.get("key") == "inbound_reply_unmatched_download")

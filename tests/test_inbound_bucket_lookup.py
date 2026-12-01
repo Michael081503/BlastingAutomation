@@ -53,7 +53,7 @@ class BucketLookupTests(unittest.TestCase):
         ])
         source = read_email_campaign_source("B2.xlsx", data)
         self.assertEqual(source.sheets, ("SBC",))
-        self.assertEqual(source.campaigns_by_email, {"customer@example.com": ("SBC B2",)})
+        self.assertEqual(source.campaigns_by_email, {"customer@example.com": ("SBC Cards B2",)})
 
     def test_file_membership_overrides_area_and_mixed_buckets_with_b2_all_emails_and_b4_primary_only(self):
         files = bucket_files()
@@ -61,12 +61,12 @@ class BucketLookupTests(unittest.TestCase):
         b4 = read_email_campaign_source(*files[1])
         self.assertEqual(b2.sheets, ("SBC",))
         self.assertEqual(b4.sheets, ("Sheet1",))
-        self.assertEqual(b2.campaign_label, "SBC B2")
-        self.assertEqual(b4.campaign_label, "SBC B4")
+        self.assertEqual(b2.campaign_label, "SBC Cards B2")
+        self.assertEqual(b4.campaign_label, "SBC Cards B4")
         self.assertEqual(b2.campaigns_by_email, {
-            "b2@example.com": ("SBC B2",), "secondary@example.com": ("SBC B2",), "shared@example.com": ("SBC B2",),
+            "b2@example.com": ("SBC Cards B2",), "secondary@example.com": ("SBC Cards B2",), "shared@example.com": ("SBC Cards B2",),
         })
-        self.assertEqual(b4.campaigns_by_email, {address: ("SBC B4",) for address in (
+        self.assertEqual(b4.campaigns_by_email, {address: ("SBC Cards B4",) for address in (
             "b4@example.com", "six@example.com", "seventy@example.com", "shared@example.com",
         )})
         self.assertEqual(b4.missing_campaign_rows, 0)
@@ -83,9 +83,9 @@ class BucketLookupTests(unittest.TestCase):
             with self.subTest(extension=extension):
                 data = csv_bytes(headers, rows) if extension == "csv" else workbook_bytes([("Sheet1", [headers, *rows])])
                 source = read_email_campaign_source(f"B4.{extension}", data)
-                self.assertEqual(source.campaigns_by_email, {"primary@example.com": ("SBC B4",)})
+                self.assertEqual(source.campaigns_by_email, {"primary@example.com": ("SBC Cards B4",)})
                 self.assertEqual(source.invalid_email_rows, 2)
-                self.assertEqual(source.campaigns_by_phone, {phone: ("SBC B4",) for phone in (
+                self.assertEqual(source.campaigns_by_phone, {phone: ("SBC Cards B4",) for phone in (
                     "09301234567", "09311234567", "09321234567",
                 )})
 
@@ -95,7 +95,7 @@ class BucketLookupTests(unittest.TestCase):
             ("b4@example.com", "b4second@example.com", 4),
         ]))
         self.assertEqual(source.campaigns_by_email, {
-            "b2@example.com": ("SBC B2",), "b2second@example.com": ("SBC B2",), "b4@example.com": ("SBC B4",),
+            "b2@example.com": ("SBC Cards B2",), "b2second@example.com": ("SBC Cards B2",), "b4@example.com": ("SBC Cards B4",),
         })
 
     def test_b2_precedes_b4_independent_of_upload_order_and_preserves_other_campaign_memberships(self):
@@ -104,11 +104,11 @@ class BucketLookupTests(unittest.TestCase):
         reverse = build_email_campaign_lookup(list(reversed(files)))
         self.assertEqual(forward.campaigns_by_email, reverse.campaigns_by_email)
         self.assertEqual(forward.campaigns_by_phone, reverse.campaigns_by_phone)
-        self.assertEqual(forward.campaigns_by_email["shared@example.com"], ("SBC B2", "SBC Level 1"))
-        self.assertEqual(forward.campaigns_by_phone["09311234567"], ("SBC B2",))
-        self.assertEqual(forward.campaigns_by_email["six@example.com"], ("SBC B4",))
+        self.assertEqual(forward.campaigns_by_email["shared@example.com"], ("SBC Cards B2", "SBC Level 1"))
+        self.assertEqual(forward.campaigns_by_phone["09311234567"], ("SBC Cards B2",))
+        self.assertEqual(forward.campaigns_by_email["six@example.com"], ("SBC Cards B4",))
         b4_only = build_email_campaign_lookup([bucket_files()[1]])
-        self.assertEqual(b4_only.campaigns_by_email["shared@example.com"], ("SBC B4",))
+        self.assertEqual(b4_only.campaigns_by_email["shared@example.com"], ("SBC Cards B4",))
         copied = read_email_campaign_source("SBC-B4 (1).xlsx", bucket_files()[1][1])
         self.assertEqual(copied.campaigns_by_email, b4_only.sources[0].campaigns_by_email)
 
@@ -117,7 +117,7 @@ class BucketLookupTests(unittest.TestCase):
             ("b2@example.com", 2, "Mindanao"), ("b4@example.com", "B4", "Region 3"),
             ("unknown@example.com", 6, "NCR"),
         ]))
-        self.assertEqual(source.campaigns_by_email, {"b2@example.com": ("SBC B2",), "b4@example.com": ("SBC B4",)})
+        self.assertEqual(source.campaigns_by_email, {"b2@example.com": ("SBC Cards B2",), "b4@example.com": ("SBC Cards B4",)})
         self.assertEqual(source.missing_campaign_rows, 1)
 
 
@@ -155,7 +155,7 @@ class BucketLookupPageTests(unittest.TestCase):
                 call = next(call for call in reversed(html.call_args_list) if 'aria-label="Inbound reply summary"' in call.args[0])
                 return table_cells(call.args[0])
 
-            self.assertEqual([row[0] for row in displayed()][:2], ["SBC B2", "SBC B4"])
+            self.assertEqual([row[0] for row in displayed()][:2], ["SBC Cards B2", "SBC Cards B4"])
             self.assertEqual(displayed()[0][8:11], ["3", "2", "2"])
             self.assertEqual(displayed()[0][12:14], ["—", "—"])
             uploads["inbound_reply_email_1_upload"] = history
@@ -167,8 +167,8 @@ class BucketLookupPageTests(unittest.TestCase):
             call = next(call for call in reversed(downloads.call_args_list) if call.kwargs.get("key") == "inbound_reply_summary_download")
             book = load_workbook(BytesIO(call.kwargs["data"]()))
             try:
-                self.assertEqual(book["Summary"]["A4"].value, "SBC B2")
-                self.assertEqual(book["Summary"]["A5"].value, "SBC B4")
+                self.assertEqual(book["Summary"]["A4"].value, "SBC Cards B2")
+                self.assertEqual(book["Summary"]["A5"].value, "SBC Cards B4")
                 self.assertEqual(book["Summary"]["I4"].value, 3)
                 for title, count in (("Email Unreplied", 10), ("SMS Unreplied", 10), ("Viber Unreplied", 9)):
                     self.assertEqual(book[title]["B2"].value, count)
@@ -176,15 +176,15 @@ class BucketLookupPageTests(unittest.TestCase):
                     self.assertTrue(all(book[title].cell(row, 2).value in [row[0] for row in displayed()]
                                         for row in range(4, book[title].max_row + 1)))
                 rows = list(book["Email Unreplied"].iter_rows(min_row=4, values_only=True))
-                self.assertEqual({row[1] for row in rows if row[4] == "shared@example.com"}, {"SBC B2"})
-                self.assertEqual({row[1] for row in rows if row[4] in {"six@example.com", "seventy@example.com"}}, {"SBC B4"})
+                self.assertEqual({row[1] for row in rows if row[4] == "shared@example.com"}, {"SBC Cards B2"})
+                self.assertEqual({row[1] for row in rows if row[4] in {"six@example.com", "seventy@example.com"}}, {"SBC Cards B4"})
             finally:
                 book.close()
             uploads["inbound_reply_email_lookup_uploads"] = [u for u in uploads["inbound_reply_email_lookup_uploads"] if u.name != "B2.xlsx"]
             app.run(timeout=20)
             self.assertFalse(app.error)
-            self.assertNotIn("SBC B2", [row[0] for row in displayed()])
-            b4 = next(row for row in displayed() if row[0] == "SBC B4")
+            self.assertNotIn("SBC Cards B2", [row[0] for row in displayed()])
+            b4 = next(row for row in displayed() if row[0] == "SBC Cards B4")
             self.assertEqual(b4[8:11], ["4", "4", "4"])
 
 

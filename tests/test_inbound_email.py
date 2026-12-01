@@ -198,7 +198,7 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
         self.assertEqual(len(dc.records), 2)
         self.assertEqual(report.accounts[0].source_values[3], "Original body")
         self.assertIsNone(dc.records[1].source_values[3])
-        self.assertEqual([(row.campaign, row.agent_replied) for row in report.campaigns], [("SBC B2", 1)])
+        self.assertEqual([(row.campaign, row.agent_replied) for row in report.campaigns], [("SBC Cards B2", 1)])
 
     def test_dc_lookup_prefers_the_table_with_campaign_over_sender_only_review_sheets(self):
         from openpyxl import Workbook
@@ -216,7 +216,7 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
         source = read_email_source("DC.xlsx", data.getvalue(), kind="dc", require_campaign=False)
         self.assertEqual(source.sheet, "mc4_emails")
         self.assertEqual([(record.email, record.campaign) for record in source.records],
-                         [("customer@example.com", "SBC B2")])
+                         [("customer@example.com", "SBC Cards B2")])
 
         book.create_sheet("Second DC export").append(DC_HEADERS)
         data = BytesIO()

@@ -15,13 +15,14 @@ from zipfile import BadZipFile, ZipFile
 
 from inbound_email import EmailSource, header_key, normalized_email
 from inbound_reply import (
-    PL_RECOVERY_CAMPAIGN, SBLEGAL_CAMPAIGN, InboundReplyError, ReplyRecord, ReplySource, excluded_inbound_campaign,
+    PL_RECOVERY_CAMPAIGN, SBC_BUCKET_CAMPAIGNS, SBLEGAL_CAMPAIGN, InboundReplyError, ReplyRecord, ReplySource,
+    excluded_inbound_campaign,
     inbound_campaign_label, inbound_csv_delimiter, client_account_key, normalized_campaign, normalized_phone,
 )
 
 
-EMAIL_CAMPAIGN_LOOKUP_VERSION = 13
-PHONE_CAMPAIGN_LOOKUP_VERSION = 3
+EMAIL_CAMPAIGN_LOOKUP_VERSION = 14
+PHONE_CAMPAIGN_LOOKUP_VERSION = 4
 BUCKET_CAMPAIGN_LOOKUP_VERSION = 1
 B4_PRIMARY_EMAIL_LOOKUP_VERSION = 1
 LOOKUP_CAMPAIGN_LABELS_VERSION = 1
@@ -82,7 +83,7 @@ def _bucket_campaign(filename: str) -> str:
     buckets = set(re.findall(r"(?<![a-z0-9])b([24])(?![a-z0-9])", Path(filename).stem, re.IGNORECASE))
     if len(buckets) > 1:
         raise InboundReplyError(f"{filename}: the lookup filename must identify either B2 or B4.")
-    return f"SBC B{next(iter(buckets))}" if buckets else ""
+    return SBC_BUCKET_CAMPAIGNS[next(iter(buckets))] if buckets else ""
 
 
 def _positions(row, fixed_campaign: str = "") -> dict | None:
@@ -91,7 +92,7 @@ def _positions(row, fixed_campaign: str = "") -> dict | None:
               or re.fullmatch(r"email(?:address)?\d*", key)]
     b4_emails = ([i for i, key in enumerate(keys) if key == "email01"]
                  or [i for i, key in enumerate(keys) if key == "email1"])
-    if fixed_campaign == "SBC B4":
+    if fixed_campaign == SBC_BUCKET_CAMPAIGNS["4"]:
         emails = b4_emails
     phones = [i for i, key in enumerate(keys) if re.fullmatch(r"(?:phone|mobile)(?:number)?\d*", key)]
     if not (emails or phones):
@@ -121,7 +122,7 @@ def _campaign(value: object, kind: str, product: object = None) -> str:
         return ""
     if kind == "bucket":
         match = re.fullmatch(r"(?:b)?([24])(?:\.0)?", text, re.IGNORECASE)
-        return f"SBC B{match[1]}" if match else ""
+        return SBC_BUCKET_CAMPAIGNS[match[1]] if match else ""
     if kind == "level":
         match = re.fullmatch(r"(?:(?:level|l)\s*)?(\d+)(?:\.0)?", text, re.IGNORECASE)
         if not match or int(match[1]) <= 0:
@@ -177,7 +178,7 @@ def _read_rows(rows, index: dict, phone_index: dict, counts: Counter, area_conta
             ticket_campaign = _active_ticket_campaign(campaign, kind, product_value)
             if ticket_campaign and value is not None and (account := str(value).strip().casefold()):
                 active_accounts.setdefault(kind, {}).setdefault(ticket_campaign, set()).add(account)
-        email_columns = positions["b4_emails"] if campaign == "SBC B4" else positions["emails"]
+        email_columns = positions["b4_emails"] if campaign == SBC_BUCKET_CAMPAIGNS["4"] else positions["emails"]
         addresses = {address for column in email_columns if column < len(row)
                      if (address := normalized_email(row[column]))}
         phones = {phone for column in positions["phones"] if column < len(row)
@@ -285,13 +286,15 @@ def read_email_campaign_source(filename: str, data: bytes) -> EmailCampaignSourc
 def _resolved_campaigns(index: dict, area_contacts: set[str]) -> dict[str, tuple[str, ...]]:
     result = {}
     recovery_key = normalized_campaign(PL_RECOVERY_CAMPAIGN)
+    b2_key = normalized_campaign(SBC_BUCKET_CAMPAIGNS["2"])
+    b4_key = normalized_campaign(SBC_BUCKET_CAMPAIGNS["4"])
     for contact, labels in index.items():
         if recovery_key in labels and contact not in area_contacts:
             result[contact] = (PL_RECOVERY_CAMPAIGN,)
             continue
         # The user's B2-else-B4 rule is independent of upload order.
         selected = [label for key, label in labels.items()
-                    if key != recovery_key and (key != "sbc b4" or "sbc b2" not in labels)]
+                    if key != recovery_key and (key != b4_key or b2_key not in labels)]
         result[contact] = tuple(sorted(selected, key=str.casefold))
     return result
 

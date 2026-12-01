@@ -37,7 +37,7 @@ class CampaignCatalogTests(unittest.TestCase):
     def test_campaigns_come_from_account_rows_even_without_usable_contacts(self):
         uploads = catalog_uploads()
         lookup = build_email_campaign_lookup([(u.name, u.getvalue()) for u in uploads])
-        expected = ("SBC B2", "SBC B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao")
+        expected = ("SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao")
         self.assertEqual(lookup.campaigns, expected)
         self.assertFalse(any("SBC Level 6" in labels for labels in lookup.campaigns_by_email.values()))
         self.assertFalse(any("SBC Level 6" in labels for labels in lookup.campaigns_by_phone.values()))
@@ -54,7 +54,7 @@ class CampaignCatalogPageTests(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         from upload_state import render_clear_all_files
 
-        expected = ["SBC B2", "SBC B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
+        expected = ["SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
         files = catalog_uploads()
         uploads = {}
         with patch("branding.render_bank_branding", side_effect=render_clear_all_files), \
@@ -100,7 +100,7 @@ class CampaignCatalogPageTests(unittest.TestCase):
 
             uploads["inbound_reply_email_lookup_uploads"] = [u for u in files if u.name != "B4.xlsx"]
             app.run(timeout=20)
-            self.assertNotIn("SBC B4", summary())
+            self.assertNotIn("SBC Cards B4", summary())
             uploads["inbound_reply_email_lookup_uploads"] = [regular_catalog(7), *files[1:]]
             app.run(timeout=20)
             self.assertNotIn("SBC Level 6", summary())

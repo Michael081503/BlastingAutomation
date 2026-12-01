@@ -101,7 +101,7 @@ class SmsOutputTests(unittest.TestCase):
                 finally:
                     book.close()
 
-            expected_summary = [("SBC CARDS B2", 1, 1), ("SBC Level 1", 2, 1)]
+            expected_summary = [("SBC Cards B2", 1, 1), ("SBC Level 1", 2, 1)]
             self.assertEqual(campaign_summary(), expected_summary)
             uploads["inbound_reply_email_lookup_uploads"] = [
                 Upload("Regular.csv", b"Phone,LEVEL\n09171234567,1\n09191234567,1\n"),
@@ -112,7 +112,7 @@ class SmsOutputTests(unittest.TestCase):
             report = app.session_state["inbound_reply_sms_result"]["report"]
             self.assertEqual(report.message_logs.sheet, "Incoming")
             self.assertEqual([(row.account, row.campaign) for row, _ in report.client_touches], [
-                ("0001", "SBC CARDS B2"), ("0002", "SBC Level 1"), ("0003", "SBC Level 1"),
+                ("0001", "SBC Cards B2"), ("0002", "SBC Level 1"), ("0003", "SBC Level 1"),
             ])
             self.assertEqual(campaign_summary(), expected_summary)
             self.assertEqual((report.totals.unique_people, report.totals.agent_replied), (3, 1))
@@ -142,7 +142,7 @@ class SmsOutputTests(unittest.TestCase):
         self.assertEqual(result.duplicate_rows, 2)
         self.assertEqual([(row.account, row.campaign, row.placement_phone) for row in result.records], [
             ("0001", "SBC Level 6", "09171234567"), ("0002", "sblegal", ""),
-            ("0003", "PL RECOVERY", ""), ("0004", "SBC B2", ""), ("0005", "SBC Insurance", ""),
+            ("0003", "PL RECOVERY", ""), ("0004", "SBC Cards B2", ""), ("0005", "SBC Insurance", ""),
         ])
         self.assertEqual(result.records[0].source_values[4:6], ("09161234567", "First message"))
 
@@ -170,7 +170,7 @@ class SmsOutputTests(unittest.TestCase):
         uploaded = build_email_campaign_lookup([("B2.csv", b"Phone\n09161234567\n09181234567\n")])
         result = apply_phone_campaign_lookup(clients, saved.with_fallback(uploaded))
         self.assertEqual([(row.account, row.campaign, row.placement_phone) for row in result.records], [
-            ("0001", "SBC Level 6", "09171234567"), ("0002", "SBC B2", "09181234567"),
+            ("0001", "SBC Level 6", "09171234567"), ("0002", "SBC Cards B2", "09181234567"),
         ])
 
     def test_client_area_match_on_an_alternate_phone_takes_priority_over_product(self):

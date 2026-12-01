@@ -32,7 +32,7 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 34
+INBOUND_REPLY_PAGE_VERSION = 35
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
 VIBER_MATCHING_PAGE_VERSION = 4
 EMAIL_MATCHING_PAGE_VERSION = 1
@@ -645,7 +645,7 @@ def render_inbound_reply() -> None:
         )
         st.caption("Regular: Levels 1–5 → SBC Level 1; Level 6 → SBC Level 6. "
                    "GEO: Region 3 and Mindanao are grouped under SBC Mindanao. "
-                   "B2 → SBC B2; B4 → SBC B4 using only Email (01) for email matching. "
+                   "B2 maps to SBC Cards B2. B4 maps to SBC Cards B4 using only Email (01) for email matching. "
                    "B2 takes priority for contacts in both bucket files. "
                    "Area takes priority over product PL within each lookup set. Product PL without an Area match uses PL RECOVERY. "
                    "SMS and Viber keep the campaigns in the reply files. The lookup fills missing campaigns.")

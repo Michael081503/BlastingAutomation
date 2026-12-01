@@ -20,7 +20,7 @@ from inbound_reply import (
 )
 
 
-EMAIL_REPLY_VERSION = 13
+EMAIL_REPLY_VERSION = 14
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 
 

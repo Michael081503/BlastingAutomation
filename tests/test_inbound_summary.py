@@ -159,6 +159,37 @@ class OverallBlastCoverageTests(unittest.TestCase):
 
 
 class GroupedSummaryTests(unittest.TestCase):
+    def test_bucket_aliases_merge_imported_and_legacy_totals(self):
+        report_date = date(2026, 12, 2)
+        rows = [
+            ("SBC B2", 110, 25, None, None, None, None),
+            ("SBC Cards B2", 100, None, None, 40, None, None),
+            ("SBC B4", None, 20, None, None, None, None),
+            ("SBC Cards B4", 50, None, None, 15, None, None),
+        ]
+        for ordered_rows in (rows, rows[::-1]):
+            with self.subTest(rows=ordered_rows):
+                data = workbook_bytes([("Summary", [
+                    ("DECEMBER 2, 2026 DATA",),
+                    ("CAMPAIGN", "ACTIVE TICKET", "DC WORKED"),
+                    (None, None, "EMAIL", "%", "SMS", "%", "VIBER"),
+                    *ordered_rows,
+                ])])
+                self.assertEqual(read_summary_totals(data), (report_date, {
+                    "SBC Cards B2": {"active_ticket": 100, "dc_email": 25, "dc_sms": 40},
+                    "SBC Cards B4": {"active_ticket": 50, "dc_email": 20, "dc_sms": 15},
+                }))
+        legacy_totals = {
+            "2026-12-02|sbc b2": {"active_ticket": 110, "dc_email": 25},
+            "2026-12-02|sbc cards b2": {"active_ticket": 100, "dc_sms": 40},
+            "2026-12-02|sbc b4": {"active_ticket": 50, "dc_sms": 15},
+        }
+        summary = summary_rows("", report_date, "", campaign_totals=legacy_totals,
+                               source_campaigns=tuple(row[0] for row in rows))
+        self.assertEqual([(row[0], row[1], row[2], row[4]) for row in summary], [
+            ("SBC Cards B2", 100, 25, 40), ("SBC Cards B4", 50, None, 15),
+        ])
+
     def test_level_alias_totals_fill_missing_counts_without_double_counting(self):
         report_date = date(2026, 11, 27)
         level = ("SBC Level 1", 4566, 800, None, None, None, None)

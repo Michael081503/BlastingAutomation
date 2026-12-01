@@ -14,11 +14,12 @@ from inbound_email import EmailSource
 from inbound_reply import (
     INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, InboundReplyError, ReplySource,
     append_report_detail_rows, fit_report_text,
-    inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_level_campaign, unreplied_records,
+    inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_bucket_campaign,
+    sbc_level_campaign, unreplied_records,
 )
 
 
-INBOUND_SUMMARY_VERSION = 12
+INBOUND_SUMMARY_VERSION = 13
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
 OVERALL_BLAST_COVERAGE_VERSION = 1
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
@@ -47,7 +48,8 @@ def campaign_groups(viber_report=None, email_report=None, sms_report=None, *, so
 
 
 def campaign_totals_key(report_date: date, campaign: str) -> str:
-    return f"{report_date.isoformat()}|{normalized_campaign(sbc_level_campaign(campaign) or campaign)}"
+    label = sbc_level_campaign(campaign) or sbc_bucket_campaign(campaign) or campaign
+    return f"{report_date.isoformat()}|{normalized_campaign(label)}"
 
 
 def nonnegative_count(value) -> int | None:
@@ -75,14 +77,14 @@ def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
                 if not isinstance(row[0], str) or not row[0].strip():
                     continue
                 raw_label = row[0].strip()
-                level = sbc_level_campaign(raw_label)
-                label = level or inbound_campaign_label(raw_label)
+                canonical = sbc_level_campaign(raw_label) or sbc_bucket_campaign(raw_label)
+                label = canonical or inbound_campaign_label(raw_label)
                 if normalized_name(label) == normalized_name(OVERALL_BLAST_LABEL):
                     break
                 counts = {field: count for column, field in fields
                           if (count := nonnegative_count(row[column])) is not None}
                 if counts:
-                    if level is not None:
+                    if canonical is not None:
                         previous = totals.get(label, {})
                         if normalized_campaign(raw_label) == normalized_campaign(label):
                             counts = previous | counts
@@ -99,7 +101,7 @@ def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
 
 
 def merge_campaign_totals(report_date: date, campaign_totals: dict | None) -> dict:
-    """Resolve legacy level aliases and fold Region 3 into Mindanao for this report date."""
+    """Resolve legacy campaign aliases and fold Region 3 into Mindanao for this report date."""
     totals = dict(campaign_totals or {})
     prefix = f"{report_date.isoformat()}|"
     for key in tuple(totals):

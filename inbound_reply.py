@@ -15,7 +15,7 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 12
+VIBER_REPLY_VERSION = 13
 SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
@@ -38,6 +38,7 @@ MANILA_TIMEZONE = timezone(timedelta(hours=8))
 MINDANAO_CAMPAIGN = "SBC Mindanao"
 PL_RECOVERY_CAMPAIGN = "PL RECOVERY"
 SBLEGAL_CAMPAIGN = "sblegal"
+SBC_BUCKET_CAMPAIGNS = {"2": "SBC Cards B2", "4": "SBC Cards B4"}
 MINDANAO_CAMPAIGN_ALIASES = frozenset({
     "mindanao", "sbcmindanao", "sbcgeomindanao",
     "region3", "r3", "sbcregion3", "sbcr3", "sbcgeoregion3", "sbcgeor3",
@@ -79,6 +80,11 @@ def sbc_level_campaign(value: str) -> str | None:
     return f"SBC Level {match[1]}" if match else None
 
 
+def sbc_bucket_campaign(value: str) -> str | None:
+    match = re.fullmatch(r"sbc(?: cards)? b ?([24])", normalized_name(value))
+    return SBC_BUCKET_CAMPAIGNS[match[1]] if match else None
+
+
 def inbound_campaign_label(value: str) -> str:
     """Normalize source labels for shared reporting campaigns."""
     name = normalized_name(value)
@@ -88,7 +94,7 @@ def inbound_campaign_label(value: str) -> str:
         return PL_RECOVERY_CAMPAIGN
     if name.replace(" ", "") in MINDANAO_CAMPAIGN_ALIASES:
         return MINDANAO_CAMPAIGN
-    return sbc_level_campaign(name) or value
+    return sbc_level_campaign(name) or sbc_bucket_campaign(name) or value
 
 
 def excluded_inbound_campaign(value: str) -> bool:

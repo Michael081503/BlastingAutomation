@@ -16,7 +16,7 @@ from test_inbound_email import csv_bytes
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CAMPAIGNS = ["PL RECOVERY", "SBC B2", "SBC B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
+CAMPAIGNS = ["PL RECOVERY", "SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
 
 
 def recovery_uploads():
@@ -126,7 +126,7 @@ class RecoveryLookupPageTests(unittest.TestCase):
                 summary = workbook["Summary"]
                 rows = list(summary.iter_rows(min_row=4, max_row=summary.max_row - 1, values_only=True))
                 self.assertEqual({row[0]: row[8:11] for row in rows}, {
-                    "PL RECOVERY": (2, 2, 2), "SBC B2": (None, None, None), "SBC Level 1": (1, 1, 1),
+                    "PL RECOVERY": (2, 2, 2), "SBC Cards B2": (None, None, None), "SBC Level 1": (1, 1, 1),
                     "SBC Mindanao": (2, 2, 2),
                 })
                 recovery = next(row for row in rows if row[0] == "PL RECOVERY")
