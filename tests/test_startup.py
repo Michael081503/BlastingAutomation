@@ -217,7 +217,7 @@ class StartupTests(unittest.TestCase):
             refreshed = app_startup.refresh_application_modules()
             assert {'inbound_reply', 'inbound_email', 'inbound_campaign_lookup', 'inbound_summary', 'inbound_reply_page'} <= refreshed
             assert inbound_reply_page.apply_phone_campaign_lookup is inbound_campaign_lookup.apply_phone_campaign_lookup
-            assert inbound_reply_page.PHONE_CAMPAIGN_LOOKUP_VERSION == inbound_campaign_lookup.PHONE_CAMPAIGN_LOOKUP_VERSION == 3
+            assert inbound_reply_page.PHONE_CAMPAIGN_LOOKUP_VERSION == inbound_campaign_lookup.PHONE_CAMPAIGN_LOOKUP_VERSION == 4
             assert app_startup.refresh_application_modules() == set()
         """)
 
@@ -413,18 +413,34 @@ class StartupTests(unittest.TestCase):
             import export_config, exports
             del export_config.NEW_ENDO_OUTPUT_FILENAMES
             del export_config.NEW_ENDO_AGENT_CODES
-            app_startup.STARTUP_INTERFACE_VERSION = 4
+            app_startup.STARTUP_INTERFACE_VERSION = 6
             legacy_refresh = Mock(return_value=set())
             app_startup.refresh_application_modules = legacy_refresh
 
             import app
 
             legacy_refresh.assert_not_called()
-            assert app_startup.STARTUP_INTERFACE_VERSION == 5
+            assert app_startup.STARTUP_INTERFACE_VERSION == 7
             assert app.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert exports.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert app.NEW_ENDO_AGENT_CODES is export_config.NEW_ENDO_AGENT_CODES
             assert app.NEW_ENDO_OUTPUT_FILENAMES['cards_level_6'] == 'NEW ENDO L6'
+            assert app_startup.refresh_application_modules() == set()
+        """)
+
+    def test_app_refreshes_cached_schedule_before_loading_the_page(self):
+        self.run_isolated("""
+            from unittest.mock import Mock
+            import app_startup, blast_schedule
+            app_startup.STARTUP_INTERFACE_VERSION = 5
+            legacy_refresh = Mock(return_value=set())
+            app_startup.refresh_application_modules = legacy_refresh
+            del blast_schedule.MIN_PLANNED_CHANNELS
+
+            import app
+
+            legacy_refresh.assert_not_called()
+            assert blast_schedule.MIN_PLANNED_CHANNELS == 2
             assert app_startup.refresh_application_modules() == set()
         """)
 
