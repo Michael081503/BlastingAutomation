@@ -14,13 +14,14 @@ python -m venv .venv
 
 Open **http://localhost:8501**. If the dependencies are already installed, run `python -m streamlit run app.py` directly. Stop the server with **Ctrl+C**.
 
-Use the sidebar to switch between five separate pages:
+Use the sidebar to switch pages.
 
 - **GEO & RECO**: the original workbook-to-template workflow, with the existing Area, product, level, and Christmas Amnesty grouping and configured filenames.
 - **NEGATIVE B2 & B4**: B2 and B4 account matching and separate CARDS/BEL campaign files for each bucket. Prepare their activity logs on the AUTOSTAT page.
 - **AUTOSTAT**: upload the automation's output files to prepare logs automatically. Standard uses the GEO/RECO Email and Viber layouts; B2 and B4 use their Email, SMS and Viber templates.
 - **SBC INSURANCE**: upload an unfiltered DataGrid to automatically filter statuses, remove duplicate financing/card accounts and prepare the cleaned output and shared campaign template.
 - **INBOUND REPLY**: each Agent replies and Customer replies field accepts multiple CSV or XLSX files for SMS, Email and Viber. Files uploaded to the same field contribute to one channel report, with repeated customers counted once per campaign. The campaign summary includes DC Worked, Unique Result, Sent to OPS and Agent Worked. Email matches DC Checking accounts against sent Email History entries by email address. SMS and Viber match by phone number. The main output has a summary and separate unreplied-account sheets for all three channels. Campaigns containing the SBF label are excluded. The report uses the current Manila date automatically, with Sent to OPS left blank. Clear all files empties the upload fields and their prepared results while keeping manual campaign totals.
+- **SCHEDULE** shows the daily blast plan in Philippine time. Email and Viber are planned on working days, with SMS on alternating working days. Weekends, nationwide non-working holidays, and days marked Skipped pause the SMS rotation. Use **Edit a day** to adjust channels or record a completed blast.
 
 Workbooks stay on the page you select. A DataGrid-looking sheet does not switch GEO/RECO into B2 matching.
 

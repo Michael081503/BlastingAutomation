@@ -575,6 +575,7 @@ def main() -> None:
         st.Page("pages/AUTOSTAT.py", title="AUTOSTAT", icon=":material/mark_email_read:", url_path="AUTOSTAT"),
         st.Page("pages/SBC_INSURANCE.py", title="SBC INSURANCE", icon=":material/health_and_safety:", url_path="SBC_INSURANCE"),
         st.Page("pages/INBOUND_REPLY.py", title="INBOUND REPLY", icon=":material/inbox:", url_path="INBOUND_REPLY"),
+        st.Page("pages/SCHEDULE.py", title="SCHEDULE", icon=":material/calendar_month:", url_path="SCHEDULE"),
     ])
     with workspace_page(page.url_path):
         page.run()

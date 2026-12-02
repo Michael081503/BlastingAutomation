@@ -16,3 +16,4 @@ output/
 *.log
 settings/geo_reco_agent_cycle.json
 settings/agent_availability.json
+settings/blast_schedule.sqlite3*
