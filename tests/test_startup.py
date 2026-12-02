@@ -137,18 +137,18 @@ class StartupTests(unittest.TestCase):
             assert app_startup.refresh_application_modules() == set()
         """)
 
-    def test_cached_modules_refresh_for_merged_geo_campaigns(self):
+    def test_cached_modules_refresh_for_separate_geo_campaigns(self):
         self.run_isolated("""
             import app_startup
             app_startup.refresh_application_modules()
             import inbound_reply, inbound_campaign_lookup, inbound_reply_page
-            del inbound_reply.inbound_campaign_label
+            del inbound_reply.R3_CAMPAIGN
             refreshed = app_startup.refresh_application_modules()
             assert {'inbound_reply', 'inbound_email', 'inbound_campaign_lookup', 'inbound_summary', 'inbound_reply_page'} <= refreshed
             data = b'email,Area\\nshared@example.com,Region 3\\nshared@example.com,Mindanao\\n'
             lookup = inbound_reply_page.build_email_campaign_lookup([('GEO.csv', data)])
             assert lookup.signature[0] == inbound_campaign_lookup.EMAIL_CAMPAIGN_LOOKUP_VERSION
-            assert lookup.campaigns_by_email == {'shared@example.com': ('SBC Mindanao',)}
+            assert lookup.campaigns_by_email == {'shared@example.com': ('SBC Mindanao', 'SBC R3')}
             assert app_startup.refresh_application_modules() == set()
         """)
 
@@ -420,7 +420,7 @@ class StartupTests(unittest.TestCase):
             import app
 
             legacy_refresh.assert_not_called()
-            assert app_startup.STARTUP_INTERFACE_VERSION == 7
+            assert app_startup.STARTUP_INTERFACE_VERSION == 8
             assert app.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert exports.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert app.NEW_ENDO_AGENT_CODES is export_config.NEW_ENDO_AGENT_CODES

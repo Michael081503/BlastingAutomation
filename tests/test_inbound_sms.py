@@ -185,7 +185,7 @@ class SmsOutputTests(unittest.TestCase):
         geo = ("GEO.csv", b"Phone,Area,Product\n09171234567,Region 3,PL\n")
         result = apply_phone_campaign_lookup(clients, build_email_campaign_lookup([regular, geo]))
         self.assertEqual([(row.campaign, row.placement_phone) for row in result.records], [
-            ("SBC Mindanao", "09171234567"),
+            ("SBC R3", "09171234567"),
         ])
         saved = build_email_campaign_lookup([regular])
         uploaded = build_email_campaign_lookup([geo])

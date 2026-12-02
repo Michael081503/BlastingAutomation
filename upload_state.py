@@ -30,6 +30,7 @@ INBOUND_LOOKUP_FALLBACK_CACHE_KEY = "inbound_reply_lookup_fallback"
 INBOUND_TOTALS_UPLOAD_KEY = "inbound_reply_totals_upload"
 UPLOAD_KEYS = (
     "source_upload", "template_upload", "geo_b2_autostat_uploads",
+    "reco_ptp_upload", "reco_ptp_geo_upload", "reco_ptp_reco_upload",
     "autostat_uploads", "autostat_b2_uploads", "b2_database_upload", "b2_grid_upload",
     "b4_database_upload", "b4_grid_upload",
     "autostat_b4_uploads", "b4_autostat_uploads",
@@ -41,6 +42,7 @@ UPLOAD_KEYS = (
 )
 FILE_STATE_KEYS = {
     "result", "source_info", "template_info", "source_previews", "sheet_output_modes",
+    "reco_ptp_result",
     "geo_autostat_result", "geo_b2_autostat_result", "geo_b2_autostat_source_info",
     "autostat_result", "autostat_source_info", "autostat_b2_result", "autostat_b2_source_info",
     "b2_result", "b2_source_info", "b4_result", "b4_source_info",
@@ -56,6 +58,7 @@ FILE_STATE_KEYS = {
 FILE_STATE_PREFIXES = (
     "new_endo_source_",
     "source_password_",
+    "reco_ptp_sheets_",
     "source_sheet_", "template_sheet_", "source_header_", "template_header_",
     "manual_mapping_", "source_mapping_", "output_mode_", "preview_file_",
     "download_", "excel_download_", "b2_sheet_", "b2_header_", "b2_preview_",
@@ -66,6 +69,7 @@ FILE_STATE_PREFIXES = (
     "sbc_insurance_master_sheet_", "sbc_insurance_master_header_",
 )
 SETTINGS_KEYS = {"campaign_output_format", "campaign_csv_protect_ids", "csv_file_type", "output_folder", "autostat_upload_type", "b2_csv_type", "b2_output_folder", "b4_csv_type", "b4_output_folder", "b4_use_database_accounts",
+                 "reco_ptp_output_format",
                  "sbc_insurance_output_format", "sbc_insurance_csv_type",
                  "inbound_reply_campaign", "inbound_reply_date", "inbound_reply_sent_to_ops",
                  "inbound_reply_campaign_totals"} | {

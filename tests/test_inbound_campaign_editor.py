@@ -37,7 +37,7 @@ class CampaignCatalogTests(unittest.TestCase):
     def test_campaigns_come_from_account_rows_even_without_usable_contacts(self):
         uploads = catalog_uploads()
         lookup = build_email_campaign_lookup([(u.name, u.getvalue()) for u in uploads])
-        expected = ("SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao")
+        expected = ("SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao", "SBC R3")
         self.assertEqual(lookup.campaigns, expected)
         self.assertFalse(any("SBC Level 6" in labels for labels in lookup.campaigns_by_email.values()))
         self.assertFalse(any("SBC Level 6" in labels for labels in lookup.campaigns_by_phone.values()))
@@ -54,7 +54,7 @@ class CampaignCatalogPageTests(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         from upload_state import render_clear_all_files
 
-        expected = ["SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
+        expected = ["SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao", "SBC R3"]
         files = catalog_uploads()
         uploads = {}
         with patch("branding.render_bank_branding", side_effect=render_clear_all_files), \
@@ -91,12 +91,13 @@ class CampaignCatalogPageTests(unittest.TestCase):
 
             app.session_state["inbound_reply_campaign_totals"] = {
                 campaign_totals_key(REPORT_DATE, "SBC Mindanao"): {"active_ticket": 400},
-                campaign_totals_key(REPORT_DATE, "SBC Region 3"): {"active_ticket": 300, "dc_email": 140},
+                f"{REPORT_DATE.isoformat()}|sbc region 3": {"active_ticket": 300, "dc_email": 140},
             }
             uploads["inbound_reply_email_lookup_uploads"] = list(reversed(files))
             app.run(timeout=20)
             self.assertEqual(list(summary()), expected)
-            self.assertEqual(summary()["SBC Mindanao"][1:4], ["700", "140", "20.00%"])
+            self.assertEqual(summary()["SBC Mindanao"][1:4], ["400", "\u2014", "\u2014"])
+            self.assertEqual(summary()["SBC R3"][1:4], ["300", "140", "46.67%"])
 
             uploads["inbound_reply_email_lookup_uploads"] = [u for u in files if u.name != "B4.xlsx"]
             app.run(timeout=20)

@@ -12,14 +12,14 @@ from zipfile import BadZipFile, ZipFile
 
 from inbound_email import EmailSource
 from inbound_reply import (
-    INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, InboundReplyError, ReplySource,
+    INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, R3_CAMPAIGN, InboundReplyError, ReplySource,
     append_report_detail_rows, fit_report_text,
     inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_bucket_campaign,
     sbc_level_campaign, unreplied_records,
 )
 
 
-INBOUND_SUMMARY_VERSION = 13
+INBOUND_SUMMARY_VERSION = 14
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
 OVERALL_BLAST_COVERAGE_VERSION = 1
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
@@ -48,7 +48,7 @@ def campaign_groups(viber_report=None, email_report=None, sms_report=None, *, so
 
 
 def campaign_totals_key(report_date: date, campaign: str) -> str:
-    label = sbc_level_campaign(campaign) or sbc_bucket_campaign(campaign) or campaign
+    label = inbound_campaign_label(campaign)
     return f"{report_date.isoformat()}|{normalized_campaign(label)}"
 
 
@@ -84,7 +84,7 @@ def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
                 counts = {field: count for column, field in fields
                           if (count := nonnegative_count(row[column])) is not None}
                 if counts:
-                    if canonical is not None:
+                    if canonical is not None or label in (MINDANAO_CAMPAIGN, R3_CAMPAIGN):
                         previous = totals.get(label, {})
                         if normalized_campaign(raw_label) == normalized_campaign(label):
                             counts = previous | counts
@@ -101,7 +101,7 @@ def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
 
 
 def merge_campaign_totals(report_date: date, campaign_totals: dict | None) -> dict:
-    """Resolve legacy campaign aliases and fold Region 3 into Mindanao for this report date."""
+    """Resolve legacy campaign aliases for this report date."""
     totals = dict(campaign_totals or {})
     prefix = f"{report_date.isoformat()}|"
     for key in tuple(totals):
@@ -109,17 +109,6 @@ def merge_campaign_totals(report_date: date, campaign_totals: dict | None) -> di
             canonical_key = campaign_totals_key(report_date, key[len(prefix):])
             if canonical_key != key:
                 totals[canonical_key] = totals.pop(key) | totals.get(canonical_key, {})
-    region_totals = totals.pop(campaign_totals_key(report_date, "SBC Region 3"), None)
-    if not region_totals:
-        return totals
-    mindanao_key = campaign_totals_key(report_date, MINDANAO_CAMPAIGN)
-    mindanao_totals = totals.get(mindanao_key, {})
-    combined = {}
-    for field in mindanao_totals.keys() | region_totals.keys():
-        counts = [count for source in (mindanao_totals, region_totals)
-                  if (count := nonnegative_count(source.get(field))) is not None]
-        combined[field] = sum(counts) if counts else None
-    totals[mindanao_key] = combined
     return totals
 
 

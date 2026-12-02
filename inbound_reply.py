@@ -15,7 +15,7 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 13
+VIBER_REPLY_VERSION = 14
 SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
@@ -36,12 +36,15 @@ SOURCE_NAMES = ("message_logs", "campaign_replies")
 MATCH_MODES = ("name", "phone")
 MANILA_TIMEZONE = timezone(timedelta(hours=8))
 MINDANAO_CAMPAIGN = "SBC Mindanao"
+R3_CAMPAIGN = "SBC R3"
 PL_RECOVERY_CAMPAIGN = "PL RECOVERY"
 SBLEGAL_CAMPAIGN = "sblegal"
 SBC_BUCKET_CAMPAIGNS = {"2": "SBC Cards B2", "4": "SBC Cards B4"}
 MINDANAO_CAMPAIGN_ALIASES = frozenset({
     "mindanao", "sbcmindanao", "sbcgeomindanao",
-    "region3", "r3", "sbcregion3", "sbcr3", "sbcgeoregion3", "sbcgeor3",
+})
+R3_CAMPAIGN_ALIASES = frozenset({
+    "region3", "r3", "georegion3", "geor3", "sbcregion3", "sbcr3", "sbcgeoregion3", "sbcgeor3",
 })
 HEADER_ALIASES = {
     "name": {"clientname", "contactname", "fullname", "name"},
@@ -92,8 +95,11 @@ def inbound_campaign_label(value: str) -> str:
         return SBLEGAL_CAMPAIGN
     if " pl recovery " in f" {name} ":
         return PL_RECOVERY_CAMPAIGN
-    if name.replace(" ", "") in MINDANAO_CAMPAIGN_ALIASES:
+    compact_name = name.replace(" ", "")
+    if compact_name in MINDANAO_CAMPAIGN_ALIASES:
         return MINDANAO_CAMPAIGN
+    if compact_name in R3_CAMPAIGN_ALIASES:
+        return R3_CAMPAIGN
     return sbc_level_campaign(name) or sbc_bucket_campaign(name) or value
 
 

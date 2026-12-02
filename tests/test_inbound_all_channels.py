@@ -369,7 +369,8 @@ class AllChannelsPageTests(unittest.TestCase):
                     "PL RECOVERY": (2, None, None),
                     "SBC Level 1": (2, None, None),
                     "SBC Level 6": (1, None, None),
-                    "SBC Mindanao": (2, 1, 0.5),
+                    "SBC Mindanao": (2, None, None),
+                    "SBC R3": (1, 1, 1.0),
                 })
             finally:
                 book.close()
@@ -558,7 +559,7 @@ class AllChannelsPageTests(unittest.TestCase):
             for channel in ("email", "sms", "viber"):
                 report = fresh.session_state[f"inbound_reply_{channel}_result"]["report"]
                 self.assertEqual([entry.campaign for entry in report.campaigns],
-                                 ["SBC Level 1", "SBC Level 6", "SBC Mindanao", "sblegal"])
+                                 ["SBC Level 1", "SBC Level 6", "SBC Mindanao", "SBC R3", "sblegal"])
             fresh.button(key="clear_all_files").click().run(timeout=20)
             self.assertNotIn("inbound_reply_email_result", fresh.session_state)
             self.assertEqual(read_saved_campaign_lookup_files(saved_path), original_files)
@@ -578,7 +579,7 @@ class AllChannelsPageTests(unittest.TestCase):
             uploads.pop(lookup_key)
             fresh.run(timeout=20)
             lookup = fresh.session_state["inbound_reply_email_lookup"]["lookup"]
-            self.assertEqual(lookup.campaigns, ("SBC Level 6", "SBC Level 7", "SBC Mindanao"))
+            self.assertEqual(lookup.campaigns, ("SBC Level 6", "SBC Level 7", "SBC Mindanao", "SBC R3"))
 
             fresh.button(key="inbound_reply_remove_saved_lookup").click().run(timeout=20)
             self.assertFalse(fresh.exception)
@@ -623,7 +624,9 @@ class AllChannelsPageTests(unittest.TestCase):
                 finally:
                     book.close()
 
-            primary_counts = {"SBC Level 1": (3, 3, 3), "SBC Level 6": (2, 2, 2), "SBC Mindanao": (4, 4, 4)}
+            primary_counts = {
+                "SBC Level 1": (3, 3, 3), "SBC Level 6": (2, 2, 2), "SBC Mindanao": (2, 2, 2), "SBC R3": (3, 3, 3),
+            }
             self.assertEqual(summary_counts(), {**primary_counts, "PL RECOVERY": (1, 1, 1)})
             self.assertEqual(app.session_state["inbound_reply_email_result"]["report"].dc.unmatched_addresses, 0)
             self.assertEqual(read_saved_campaign_lookup_files(saved_path), saved_files)
@@ -662,7 +665,7 @@ class AllChannelsPageTests(unittest.TestCase):
         from upload_state import render_clear_all_files
 
         uploads = all_channel_uploads()
-        expected_labels = ["SBC Level 1", "SBC Level 6", "SBC Mindanao", "sblegal"]
+        expected_labels = ["SBC Level 1", "SBC Level 6", "SBC Mindanao", "SBC R3", "sblegal"]
         with patch("branding.render_bank_branding", side_effect=render_clear_all_files), \
                 patch("inbound_reply_page.inbound_report_date", return_value=REPORT_DATE), \
                 patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
@@ -682,9 +685,11 @@ class AllChannelsPageTests(unittest.TestCase):
             self.assertEqual([row[0] for row in rows], expected_labels)
             self.assertEqual(rows[0][1:11], ["5,000", "4,337", "86.74%", "3,500", "70.00%", "2,500", "50.00%", "3", "3", "3"])
             self.assertEqual(rows[0][12:], ["2", "66.67%", "1", "33.33%", "2", "66.67%"])
-            self.assertEqual(rows[2][8:11], ["4", "4", "4"])
-            self.assertEqual(rows[2][12:], ["1", "25.00%"] * 3)
-            self.assertEqual(rows[3][8:11], ["1", "1", "1"])
+            self.assertEqual(rows[2][8:11], ["2", "2", "2"])
+            self.assertEqual(rows[2][12:], ["1", "50.00%"] * 3)
+            self.assertEqual(rows[3][8:11], ["3", "3", "3"])
+            self.assertEqual(rows[3][12:], ["1", "33.33%"] * 3)
+            self.assertEqual(rows[4][8:11], ["1", "1", "1"])
             call = next(call for call in reversed(downloads.call_args_list) if call.kwargs.get("key") == "inbound_reply_summary_download")
             book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
             try:
@@ -693,10 +698,12 @@ class AllChannelsPageTests(unittest.TestCase):
                 for cell in ("I4", "J4", "K4"):
                     self.assertEqual(book["Summary"][cell].value, 3)
                 self.assertEqual([book["Summary"].cell(6, col).value for col in (9, 10, 11, 13, 15, 17)],
-                                 [4, 4, 4, 1, 1, 1])
+                                 [2, 2, 2, 1, 1, 1])
+                self.assertEqual([book["Summary"].cell(7, col).value for col in (9, 10, 11, 13, 15, 17)],
+                                 [3, 3, 3, 1, 1, 1])
                 for cell, expected in (("M4", 2), ("N4", 2 / 3), ("O4", 1), ("P4", 1 / 3), ("Q4", 2), ("R4", 2 / 3)):
                     self.assertAlmostEqual(book["Summary"][cell].value, expected)
-                self.assertEqual([book["Summary"].cell(7, col).value for col in (9, 10, 11)], [1, 1, 1])
+                self.assertEqual([book["Summary"].cell(8, col).value for col in (9, 10, 11)], [1, 1, 1])
                 for title, count in (("SMS Unreplied", 7), ("Viber Unreplied", 6), ("Email Unreplied", 6)):
                     sheet = book[title]
                     self.assertEqual(sheet["B1"].value, "Processed")

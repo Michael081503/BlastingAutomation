@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 7:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 8:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
@@ -571,6 +571,7 @@ def main() -> None:
     st.set_page_config(page_title="Security Bank | Blasting Automation", page_icon=str(BANK_ICON), layout="wide")
     page = st.navigation([
         st.Page(render_workbook_page, title="GEO & RECO", icon=":material/folder_copy:", default=True),
+        st.Page("pages/RECO_PTP.py", title="RECO PTP", icon=":material/assignment:", url_path="RECO_PTP"),
         st.Page("pages/NEGATIVE_B2.py", title="NEGATIVE B2 & B4", icon=":material/compare_arrows:", url_path="NEGATIVE_B2"),
         st.Page("pages/AUTOSTAT.py", title="AUTOSTAT", icon=":material/mark_email_read:", url_path="AUTOSTAT"),
         st.Page("pages/SBC_INSURANCE.py", title="SBC INSURANCE", icon=":material/health_and_safety:", url_path="SBC_INSURANCE"),

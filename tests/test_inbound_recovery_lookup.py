@@ -16,7 +16,7 @@ from test_inbound_email import csv_bytes
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CAMPAIGNS = ["PL RECOVERY", "SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao"]
+CAMPAIGNS = ["PL RECOVERY", "SBC Cards B2", "SBC Cards B4", "SBC Level 1", "SBC Level 6", "SBC Mindanao", "SBC R3"]
 
 
 def recovery_uploads():
@@ -127,14 +127,14 @@ class RecoveryLookupPageTests(unittest.TestCase):
                 rows = list(summary.iter_rows(min_row=4, max_row=summary.max_row - 1, values_only=True))
                 self.assertEqual({row[0]: row[8:11] for row in rows}, {
                     "PL RECOVERY": (2, 2, 2), "SBC Cards B2": (None, None, None), "SBC Level 1": (1, 1, 1),
-                    "SBC Mindanao": (2, 2, 2),
+                    "SBC Mindanao": (1, 1, 1), "SBC R3": (1, 1, 1),
                 })
                 recovery = next(row for row in rows if row[0] == "PL RECOVERY")
                 self.assertEqual((recovery[12], recovery[14], recovery[16]), (1, 1, 1))
                 unreplied = workbook["Email Unreplied"]
                 self.assertEqual({row[4]: row[1] for row in unreplied.iter_rows(min_row=4, values_only=True)}, {
                     "blankarea@example.com": "PL RECOVERY", "card@example.com": "SBC Level 1",
-                    "geo@example.com": "SBC Mindanao", "shared@example.com": "SBC Mindanao",
+                    "geo@example.com": "SBC R3", "shared@example.com": "SBC Mindanao",
                 })
             finally:
                 workbook.close()

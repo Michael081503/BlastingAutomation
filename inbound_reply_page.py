@@ -647,7 +647,7 @@ def render_inbound_reply() -> None:
                  "Email uses email addresses; SMS and Viber use phone numbers. The OVERALL worksheet is used when available.",
         )
         st.caption("Regular: Levels 1–5 → SBC Level 1; Level 6 → SBC Level 6. "
-                   "GEO: Region 3 and Mindanao are grouped under SBC Mindanao. "
+                   "GEO maps Region 3 to SBC R3 and Mindanao to SBC Mindanao. "
                    "B2 maps to SBC Cards B2. B4 maps to SBC Cards B4 using only Email (01) for email matching. "
                    "B2 takes priority for contacts in both bucket files. "
                    "Area takes priority over product PL within each lookup set. Product PL without an Area match uses PL RECOVERY. "
