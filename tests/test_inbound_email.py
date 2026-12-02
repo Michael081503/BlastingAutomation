@@ -126,6 +126,60 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
         self.assertEqual(len(result.records), 2)
         self.assertEqual(result.sheet, "mc4_emails")
 
+    def test_lark_dc_export_uses_shifted_customer_addresses_and_dates_for_lookup(self):
+        from openpyxl import Workbook
+        from inbound_campaign_lookup import build_email_campaign_lookup
+        from inbound_reply_page import read_email_customers
+
+        headers = (
+            "Id", "Label", "sender", "receipient", "cc", "subject", "body", "latest_body", "attachment",
+            "Date", "Status", "Email", "Response Body", "Sent", "Date_created", "AI Suggestion",
+            "Message_id", "mail_provider", "Hour", "date", "Assign Agent", "Agent Lark", "Campaign",
+        )
+        office = "office@example.org"
+        book = Workbook()
+        book.active.append(headers)
+        for number, address, timestamp, campaign in (
+            (1, "first@example.org", "2026-12-01 08:15", "MC4 - SBC CARDS EMAIL INBOUND"),
+            (2, "second@example.org", "2026-12-02 09:10", "MC4 - SBC CARDS EMAIL INBOUND"),
+            (3, "excluded@example.org", "2026-12-02 11:10", "MC4 SBF PL EMAIL INBOUND"),
+        ):
+            book.active.append((number, address, office, *([None] * 7), timestamp, *([None] * 8),
+                                campaign, None, None, "This month"))
+        data = BytesIO()
+        book.save(data)
+        book.close()
+
+        lookup = build_email_campaign_lookup([
+            ("B2.csv", b"Email (01)\nfirst@example.org\nexcluded@example.org\n"),
+            ("B4.csv", b"Email (01)\nsecond@example.org\n"),
+        ])
+        dc = read_email_customers([("CLIENT EMAIL.xlsx", data.getvalue())], lookup)
+        self.assertTrue(dc.corrected_dc_columns)
+        self.assertEqual(dc.sbf_rows_excluded, 1)
+        self.assertEqual(dc.unmatched_addresses, 0)
+        self.assertEqual([row.source_values[2] for row in dc.records], [office, office])
+        self.assertEqual([(row.email, row.reply_day) for row in dc.records], [
+            ("first@example.org", date(2026, 12, 1)), ("second@example.org", date(2026, 12, 2)),
+        ])
+        history = read_email_source("AGENT EMAIL.csv", csv_bytes(("email", "sent", "Date"), [
+            ("first@example.org", "Reply", "2026-12-02"),
+            ("second@example.org", "Reply", "2026-12-02"),
+        ]), kind="history")
+        report = match_email_sources(dc, history)
+        self.assertEqual([(row.campaign, row.agent_replied) for row in report.campaigns], [
+            ("SBC Cards B2", 0), ("SBC Cards B4", 1),
+        ])
+
+        normal = [None] * len(headers)
+        normal[1:3] = ("Inbox", "customer@example.org")
+        normal[10], normal[14], normal[22] = "New", "2026-12-01 09:00", "SBC Level 1"
+        dc = read_email_source("standard.csv", csv_bytes(headers, [normal]), kind="dc")
+        self.assertFalse(dc.corrected_dc_columns)
+        self.assertEqual([(row.email, row.reply_day) for row in dc.records], [
+            ("customer@example.org", date(2026, 12, 1)),
+        ])
+
     def test_email_upload_errors_keep_sms_available_and_history_reuses_customer_data(self):
         from openpyxl import Workbook
         from streamlit.testing.v1 import AppTest

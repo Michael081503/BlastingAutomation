@@ -32,7 +32,7 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 35
+INBOUND_REPLY_PAGE_VERSION = 36
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
 VIBER_MATCHING_PAGE_VERSION = 4
 EMAIL_MATCHING_PAGE_VERSION = 1
@@ -459,6 +459,9 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
         "or assigned agent. Repeated replies count once per customer email address within each campaign. "
         "A matching Email History row with a nonblank sent value confirms the agent's reply."
     )
+    if report.dc.corrected_dc_columns:
+        st.caption("Some DC Checking exports store customer addresses in Label and received dates in Status. "
+                   "Inbound Reply used those fields for matching.")
     if report.dc.unmatched_addresses:
         st.caption(f"{report.dc.unmatched_addresses:,} email addresses without a campaign match "
                    f"are grouped under {SBLEGAL_CAMPAIGN}.")

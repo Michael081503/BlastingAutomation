@@ -7,6 +7,7 @@ from collections import defaultdict
 from dataclasses import dataclass, replace
 from datetime import date
 from io import BytesIO, StringIO
+from itertools import chain, islice
 from pathlib import Path
 from xml.etree.ElementTree import ParseError
 from zipfile import BadZipFile
@@ -20,7 +21,7 @@ from inbound_reply import (
 )
 
 
-EMAIL_REPLY_VERSION = 14
+EMAIL_REPLY_VERSION = 15
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 
 
@@ -56,6 +57,7 @@ class EmailSource:
     workbook_placements: bool = False
     has_reply_dates: bool = False
     sbf_rows_excluded: int = 0
+    corrected_dc_columns: bool = False
 
     @property
     def unmatched_addresses(self) -> int:
@@ -111,6 +113,33 @@ def _positions(row, kind: str, *, require_campaign: bool = True) -> dict[str, in
     return result
 
 
+def _dc_checking_columns(headers, rows, positions):
+    """Recognize the Lark export where Label and Status hold customer data."""
+    keys = tuple(header_key(value) for value in headers)
+    if (keys[:5] != ("id", "label", "sender", "receipient", "cc")
+            or keys[9:11] != ("date", "status")
+            or keys[18:21] != ("hour", "date", "assignagent")
+            or keys.count("date") != 2 or keys.count("status") != 1):
+        return rows, positions
+    email_column = keys.index("label")
+    date_column = keys.index("status")
+    original_date = positions["reply_date"]
+    # The second Date heading contains campaign labels in this layout.
+    campaign_column = max(index for index, key in enumerate(keys) if key == "date")
+    last_column = max(original_date, campaign_column, date_column)
+    sample = tuple(islice(rows, 32))
+    rows = chain(sample, rows)
+    usable = [row for row in sample if len(row) > last_column
+              and (row[email_column] or row[date_column])]
+    senders = {normalized_email(row[positions["email"]]) for row in usable}
+    if len(senders) != 1 or "" in senders or any(reply_day(row[original_date]) for row in usable):
+        return rows, positions
+    if not all((email := normalized_email(row[email_column])) and email not in senders and reply_day(row[date_column])
+               for row in usable):
+        return rows, positions
+    return rows, {**positions, "email": email_column, "reply_date": date_column, "campaign": campaign_column}
+
+
 def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: bool,
                retain_duplicate_details: bool) -> EmailSource:
     rows = iter(rows)
@@ -126,6 +155,9 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         expected = ("sender and Campaign" if require_campaign else "sender") if kind == "dc" else "email and sent"
         raise InboundReplyError(f"{filename}: expected {expected} columns for this Email upload.")
     headers = tuple(str(value) if value is not None else "" for value in row)
+    original_email = positions["email"]
+    if kind == "dc":
+        rows, positions = _dc_checking_columns(headers, rows, positions)
     has_reply_dates = "reply_date" in positions
     placement_columns = {index for index, header in enumerate(headers)
                          if header_key(header) in {"reportingcampaign", "lookupstatus"}}
@@ -164,7 +196,7 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
             reply_day(values.get("reply_date")), undated_source=not has_reply_dates,
         ))
     return EmailSource(filename, headers, tuple(records), excluded, sheet, has_reply_dates=has_reply_dates,
-                       sbf_rows_excluded=sbf_rows_excluded)
+                       sbf_rows_excluded=sbf_rows_excluded, corrected_dc_columns=positions["email"] != original_email)
 
 
 def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign: bool = True,
@@ -244,6 +276,7 @@ def merge_email_sources(sources: list[EmailSource]) -> EmailSource:
         workbook_placements=any(source.workbook_placements for source in sources),
         has_reply_dates=any(source.has_reply_dates for source in sources),
         sbf_rows_excluded=sum(source.sbf_rows_excluded for source in sources),
+        corrected_dc_columns=any(source.corrected_dc_columns for source in sources),
     )
 
 
