@@ -10,7 +10,7 @@ from html import escape
 import streamlit as st
 
 from blast_schedule import (
-    CALENDAR_END, CALENDAR_START, CHANNELS, HOLIDAYS, HOLIDAY_SOURCES, STATUSES,
+    CALENDAR_END, CALENDAR_START, CHANNELS, HOLIDAYS, HOLIDAY_SOURCES, MIN_PLANNED_CHANNELS, STATUSES,
     BlastDay, build_schedule, load_overrides, save_override,
 )
 from branding import render_bank_branding
@@ -96,7 +96,9 @@ def render_day_editor(month: date, today: date, entries: dict[date, BlastDay], o
         status = st.selectbox("Status", STATUSES, index=STATUSES.index(entry.status))
         saved = st.form_submit_button("Save day", type="primary", width="stretch")
     restore = day in overrides and st.button("Restore default", width="stretch")
-    if saved and status != "Skipped" and not channels:
+    if saved and status == "Planned" and len(channels) < MIN_PLANNED_CHANNELS:
+        st.error("Choose two or three channels for a planned blast.")
+    elif saved and status == "Completed" and not channels:
         st.error("Choose a channel or set the day to Skipped.")
     elif saved or restore:
         update = BlastDay(() if status == "Skipped" else tuple(channels), status)
@@ -130,7 +132,7 @@ def render_schedule() -> None:
     today_col, sms_col = st.columns(2)
     today_col.metric("Today’s blast", " · ".join(current.channels) if current and current.channels else "No blast")
     sms_col.metric("Next SMS", f"{next_sms:%a, %b} {next_sms.day}" if next_sms else "Unscheduled")
-    st.caption("The plan rotates one-, two-, and three-channel blasts across Philippine working days.")
+    st.caption("The plan rotates two- and three-channel blasts across Philippine working days.")
 
     initial_month = min(max(today.replace(day=1), MONTHS[0]), MONTHS[-1])
     calendar_col, editor_col = st.columns([3, 1], gap="large")

@@ -14,15 +14,16 @@ CALENDAR_START = date(2026, 1, 1)
 CALENDAR_END = date(2027, 12, 31)
 FIRST_BLAST = date(2026, 12, 1)
 CHANNELS = ("Email", "Viber", "SMS")
+MIN_PLANNED_CHANNELS = 2
 CHANNEL_ROTATION = (
     ("Email", "Viber", "SMS"),
     ("Email", "Viber"),
     ("SMS", "Viber"),
-    ("Email",),
+    ("Email", "Viber"),
     ("Email", "SMS"),
     ("Viber", "Email"),
     ("Viber", "SMS"),
-    ("Viber",),
+    ("Viber", "Email"),
 )
 STATUSES = ("Planned", "Completed", "Skipped")
 SETTINGS_PATH = Path(__file__).resolve().parent / "settings" / "blast_schedule.sqlite3"
@@ -110,7 +111,14 @@ def build_schedule(overrides: dict[date, BlastDay]) -> dict[date, BlastDay]:
         if is_working_day(day) and (day not in overrides or overrides[day].status != "Skipped"):
             status = "Completed" if day == FIRST_BLAST else "Planned"
             schedule[day] = BlastDay(next(rotation), status)
-    return schedule | overrides
+    for day, entry in overrides.items():
+        if entry.status == "Planned" and len(entry.channels) < MIN_PLANNED_CHANNELS:
+            default = schedule.get(day)
+            fallback = default.channels if default else CHANNELS
+            available = dict.fromkeys((*entry.channels, *fallback))
+            entry = BlastDay(tuple(available)[:MIN_PLANNED_CHANNELS], entry.status)
+        schedule[day] = entry
+    return schedule
 
 
 def load_overrides() -> dict[date, BlastDay]:
