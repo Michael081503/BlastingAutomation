@@ -6,8 +6,17 @@ import calendar
 import sqlite3
 from datetime import date, datetime
 from html import escape
+from importlib import reload
 
 import streamlit as st
+
+import app_startup
+import blast_schedule
+
+# Streamlit can run this page with an older app entry point still in memory.
+with app_startup._REFRESH_LOCK:
+    if not hasattr(blast_schedule, "MIN_PLANNED_CHANNELS"):
+        reload(blast_schedule)
 
 from blast_schedule import (
     CALENDAR_END, CALENDAR_START, CHANNELS, HOLIDAYS, HOLIDAY_SOURCES, MIN_PLANNED_CHANNELS, STATUSES,

@@ -444,6 +444,20 @@ class StartupTests(unittest.TestCase):
             assert app_startup.refresh_application_modules() == set()
         """)
 
+    def test_schedule_page_refreshes_when_the_app_entry_point_is_still_cached(self):
+        self.run_isolated("""
+            from runpy import run_path
+            import app_startup, blast_schedule
+
+            app_startup.STARTUP_INTERFACE_VERSION = 5
+            del blast_schedule.MIN_PLANNED_CHANNELS
+
+            page = run_path("pages/SCHEDULE.py")
+
+            assert page["MIN_PLANNED_CHANNELS"] == 2
+            assert all(2 <= len(day.channels) <= 3 for day in page["build_schedule"]({}).values())
+        """)
+
     def test_app_uses_startup_helper_without_forcing_a_reload(self):
         self.run_isolated("""
             from unittest.mock import patch
