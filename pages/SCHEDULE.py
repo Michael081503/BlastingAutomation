@@ -47,9 +47,10 @@ CALENDAR_STYLE = """
 
 
 def calendar_html(month: date, today: date, entries: dict[date, BlastDay]) -> str:
-    headers = "".join(f'<th scope="col">{label}</th>' for label in calendar.day_abbr)
+    month_calendar = calendar.Calendar(firstweekday=calendar.SUNDAY)
+    headers = "".join(f'<th scope="col">{calendar.day_abbr[day]}</th>' for day in month_calendar.iterweekdays())
     weeks = []
-    for week in calendar.Calendar().monthdatescalendar(month.year, month.month):
+    for week in month_calendar.monthdatescalendar(month.year, month.month):
         cells = []
         for day in week:
             if day.month != month.month:
