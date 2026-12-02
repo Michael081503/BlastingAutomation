@@ -6,6 +6,7 @@ import sqlite3
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import date, timedelta
+from itertools import cycle
 from pathlib import Path
 
 
@@ -13,6 +14,16 @@ CALENDAR_START = date(2026, 1, 1)
 CALENDAR_END = date(2027, 12, 31)
 FIRST_BLAST = date(2026, 12, 1)
 CHANNELS = ("Email", "Viber", "SMS")
+CHANNEL_ROTATION = (
+    ("Email", "Viber", "SMS"),
+    ("Email", "Viber"),
+    ("SMS", "Viber"),
+    ("Email",),
+    ("Email", "SMS"),
+    ("Viber", "Email"),
+    ("Viber", "SMS"),
+    ("Viber",),
+)
 STATUSES = ("Planned", "Completed", "Skipped")
 SETTINGS_PATH = Path(__file__).resolve().parent / "settings" / "blast_schedule.sqlite3"
 CREATE_TABLE = (
@@ -91,15 +102,14 @@ def is_working_day(day: date) -> bool:
 
 
 def build_schedule(overrides: dict[date, BlastDay]) -> dict[date, BlastDay]:
-    """Alternate SMS on eligible days, starting with the completed December 1 blast."""
+    """Advance the channel rotation only on eligible days."""
     schedule = {}
-    add_sms = True
+    rotation = cycle(CHANNEL_ROTATION)
     for offset in range((CALENDAR_END - FIRST_BLAST).days + 1):
         day = FIRST_BLAST + timedelta(days=offset)
         if is_working_day(day) and (day not in overrides or overrides[day].status != "Skipped"):
             status = "Completed" if day == FIRST_BLAST else "Planned"
-            schedule[day] = BlastDay(CHANNELS if add_sms else CHANNELS[:2], status)
-            add_sms = not add_sms
+            schedule[day] = BlastDay(next(rotation), status)
     return schedule | overrides
 
 

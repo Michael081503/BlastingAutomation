@@ -63,9 +63,10 @@ def calendar_html(month: date, today: date, entries: dict[date, BlastDay]) -> st
             current = ' aria-current="date"' if day == today else ""
             label = f'<time datetime="{day.isoformat()}"{current}>{day.day}</time>'
             note = f'<small class="holiday-name">{escape(holiday[0])} · {escape(holiday[1])}</small>' if holiday else ""
+            planned_channels = entry.channels if entry else ()
             channels = "".join(
                 f'<span class="channel {channel.lower()}">{channel}</span>'
-                for channel in CHANNELS if entry and channel in entry.channels
+                for channel in planned_channels if channel in CHANNELS
             )
             status = f"<small>{escape(entry.status)}</small>" if entry and entry.status != "Planned" else ""
             cells.append(f'<td class="{" ".join(classes)}">{label}{channels}{status}{note}</td>')
@@ -91,15 +92,14 @@ def render_day_editor(month: date, today: date, entries: dict[date, BlastDay], o
         st.caption(f"{holiday[0]} · {holiday[1]}")
     entry = entries.get(day, BlastDay((), "Planned"))
     with st.form(f"blast_day_edit_{day}_{entry.status}_{'-'.join(entry.channels)}"):
-        channels = st.multiselect("Channels", CHANNELS, default=entry.channels)
+        channels = st.multiselect("Channels", CHANNELS, default=entry.channels, help="Pick channels in blast order.")
         status = st.selectbox("Status", STATUSES, index=STATUSES.index(entry.status))
         saved = st.form_submit_button("Save day", type="primary", width="stretch")
     restore = day in overrides and st.button("Restore default", width="stretch")
     if saved and status != "Skipped" and not channels:
         st.error("Choose a channel or set the day to Skipped.")
     elif saved or restore:
-        selected = tuple(channel for channel in CHANNELS if channel in channels)
-        update = BlastDay(() if status == "Skipped" else selected, status)
+        update = BlastDay(() if status == "Skipped" else tuple(channels), status)
         try:
             save_override(day, None if restore else update)
         except (OSError, sqlite3.Error):
@@ -130,7 +130,7 @@ def render_schedule() -> None:
     today_col, sms_col = st.columns(2)
     today_col.metric("Today’s blast", " · ".join(current.channels) if current and current.channels else "No blast")
     sms_col.metric("Next SMS", f"{next_sms:%a, %b} {next_sms.day}" if next_sms else "Unscheduled")
-    st.caption("Email and Viber run on workdays. SMS alternates workdays and pauses for weekends and nationwide non-working holidays.")
+    st.caption("The plan rotates one-, two-, and three-channel blasts across Philippine working days.")
 
     initial_month = min(max(today.replace(day=1), MONTHS[0]), MONTHS[-1])
     calendar_col, editor_col = st.columns([3, 1], gap="large")
@@ -144,7 +144,7 @@ def render_schedule() -> None:
             st.caption("The 2027 Eid holidays will be announced by separate proclamation.")
     with editor_col:
         render_day_editor(month, today, entries, overrides)
-        st.caption("Set a local holiday or other day off to Skipped to pause the SMS rotation.")
+        st.caption("Set a local holiday or other day off to Skipped to pause the channel rotation.")
 
 
 if __name__ == "__main__":
