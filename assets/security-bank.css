@@ -192,11 +192,24 @@
     align-items: flex-end;
 }
 
+[data-testid="stDialog"]:has(.sbc-maya-support-qr) {
+    background-color: rgb(2 10 7 / 84%);
+    backdrop-filter: blur(4px);
+}
+
+[role="dialog"]:has(.sbc-maya-support-qr) {
+    background-image: radial-gradient(ellipse at 50% 0%, rgb(80 198 132 / 24%), transparent 65%);
+    box-shadow: 0 24px 72px rgb(0 0 0 / 60%), 0 0 0 1px rgb(136 243 183 / 28%);
+}
+
 .sbc-maya-support-qr {
     display: block;
     max-width: 100%;
+    max-height: 62dvh;
     height: auto;
     margin-inline: auto;
+    border-radius: 12px;
+    box-shadow: 0 8px 24px rgb(0 0 0 / 35%), 0 0 28px rgb(99 238 159 / 24%);
 }
 
 .st-key-clear_all_files button {
@@ -535,8 +548,16 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
         animation: sbc-page-enter 180ms ease-out;
     }
 
+    [data-testid="stDialog"]:has(.sbc-maya-support-qr) {
+        animation: sbc-maya-backdrop-enter 520ms ease-out;
+    }
+
     [role="dialog"]:has(.sbc-maya-support-qr) {
-        animation: sbc-maya-dialog-enter 260ms ease-out;
+        animation: sbc-maya-dialog-enter 560ms cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    .sbc-maya-support-qr {
+        animation: sbc-maya-card-enter 520ms cubic-bezier(0.16, 1, 0.3, 1) 140ms backwards;
     }
 }
 
@@ -562,12 +583,30 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
     to { opacity: 1; }
 }
 
+@keyframes sbc-maya-backdrop-enter {
+    from { background-color: rgb(2 10 7 / 26%); }
+}
+
 @keyframes sbc-maya-dialog-enter {
     from {
         opacity: 0;
-        transform: translateY(0.65rem) scale(0.97);
+        transform: translateY(1.75rem) scale(0.955);
     }
     to {
+        opacity: 1;
+        transform: none;
+    }
+}
+
+@keyframes sbc-maya-card-enter {
+    0% {
+        opacity: 0;
+        transform: translateY(0.8rem);
+    }
+    65% {
+        box-shadow: 0 8px 24px rgb(0 0 0 / 35%), 0 0 44px rgb(99 238 159 / 48%);
+    }
+    100% {
         opacity: 1;
         transform: none;
     }
