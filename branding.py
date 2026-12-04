@@ -43,8 +43,7 @@ def _show_maya_support() -> None:
     st.write("Optional contributions to the developer via Maya.")
     st.html(
         f'<img src="data:image/png;base64,{_asset_data("maya-support-qr.png")}" '
-        'alt="Maya QR code for Shawn Michael Burgos" '
-        'style="display: block; max-width: 100%; height: auto; margin: 0 auto;">'
+        'alt="Maya QR code for Shawn Michael Burgos" class="sbc-maya-support-qr">'
     )
 
 
@@ -66,8 +65,6 @@ def render_bank_branding() -> None:
         return
     st.logo(str(BANK_LOGO), size="large", icon_image=str(BANK_ICON))
     st.html(f"<style>{_theme_styles()}</style>")
-    if st.sidebar.button("Support the developer", key="sbc_developer_support", type="tertiary"):
-        _show_maya_support()
     with st.container(key="sbc_workspace_header", horizontal=True, vertical_alignment="center", gap="medium"):
         st.html(
             '<div class="sbc-brand-header">'
@@ -83,4 +80,6 @@ def render_bank_branding() -> None:
             '</div>'
         )
         with st.container(key="sbc_workspace_actions", width="content", gap="small"):
+            if st.button("Support the developer", key="sbc_developer_support", icon=":material/qr_code_2:"):
+                _show_maya_support()
             render_clear_all_files()

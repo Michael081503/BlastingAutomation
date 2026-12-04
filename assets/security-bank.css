@@ -192,6 +192,13 @@
     align-items: flex-end;
 }
 
+.sbc-maya-support-qr {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    margin-inline: auto;
+}
+
 .st-key-clear_all_files button {
     display: inline-flex;
     align-items: center;
@@ -527,6 +534,10 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
     [data-testid="stVerticalBlock"][class*="st-key-sbc_page_"]:not(:empty) {
         animation: sbc-page-enter 180ms ease-out;
     }
+
+    [role="dialog"]:has(.sbc-maya-support-qr) {
+        animation: sbc-maya-dialog-enter 260ms ease-out;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -549,6 +560,17 @@ button[data-testid="stBaseButton-primary"]:hover:not(:disabled) {
 @keyframes sbc-page-enter {
     from { opacity: 0.72; }
     to { opacity: 1; }
+}
+
+@keyframes sbc-maya-dialog-enter {
+    from {
+        opacity: 0;
+        transform: translateY(0.65rem) scale(0.97);
+    }
+    to {
+        opacity: 1;
+        transform: none;
+    }
 }
 
 @container (max-width: 36rem) {
