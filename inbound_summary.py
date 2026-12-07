@@ -6,22 +6,23 @@ from collections import Counter
 from copy import copy
 from datetime import date, datetime
 from io import BytesIO
+from itertools import groupby
 from shutil import copyfileobj
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
 from inbound_email import EmailSource
 from inbound_reply import (
-    INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, R3_CAMPAIGN, InboundReplyError, ReplySource,
-    append_report_detail_rows, fit_report_text,
+    INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, R3_CAMPAIGN, SBLEGAL_CAMPAIGN,
+    InboundReplyError, ReplySource, append_report_detail_rows, fit_report_text,
     inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_bucket_campaign,
     sbc_level_campaign, unreplied_records,
 )
 
 
-INBOUND_SUMMARY_VERSION = 14
+INBOUND_SUMMARY_VERSION = 15
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
-OVERALL_BLAST_COVERAGE_VERSION = 1
+OVERALL_BLAST_COVERAGE_VERSION = 2
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
 CUSTOMER_EMAIL_REPLY_LABELS_VERSION = 1
 ALL_CHANNEL_REPLY_LABELS_VERSION = 1
@@ -167,15 +168,20 @@ def display_cell(value, column: int) -> str:
     return f"{value:,}" if isinstance(value, int) else str(value)
 
 
+def _counts_toward_campaign_total(label: str) -> bool:
+    return inbound_campaign_label(label) != SBLEGAL_CAMPAIGN
+
+
 def overall_blast_row(rows: list[list]) -> list:
-    """Sum the displayed campaigns and calculate percentages from the totals."""
+    """Sum the assigned campaigns and calculate percentages from the totals."""
     totals = [OVERALL_BLAST_LABEL, *([None] * 17)]
-    counts = {column: [nonnegative_count(row[column]) for row in rows]
+    included = [row for row in rows if _counts_toward_campaign_total(row[0])]
+    counts = {column: [nonnegative_count(row[column]) for row in included]
               for column in (1, 2, 4, 6, 8, 9, 10, 12, 14, 16)}
     for column, values in counts.items():
         known = [value for value in values if value is not None]
         totals[column] = sum(known) if known else None
-    if rows and all(value is not None for value in counts[1]) and totals[1]:
+    if all(value is not None for value in counts[1]) and totals[1]:
         for column in (2, 4, 6):
             if all(value is not None for value in counts[column]):
                 totals[column + 1] = totals[column] / totals[1]
@@ -185,11 +191,14 @@ def overall_blast_row(rows: list[list]) -> list:
     return totals
 
 
-def overall_blast_formula(first_row: int, last_row: int, blast_column: str) -> str:
-    active = f"$B${first_row}:$B${last_row}"
-    blasted = f"{blast_column}${first_row}:{blast_column}${last_row}"
-    return (f'=IF(AND(COUNT({active})=ROWS({active}),MIN({active})>=0,SUM({active})>0,'
-            f'COUNT({blasted})=ROWS({blasted}),MIN({blasted})>=0),SUM({blasted})/SUM({active}),"")')
+def overall_blast_formula(row_ranges: list[tuple[int, int]], blast_column: str) -> str:
+    active_ranges = [f"$B${first}:$B${last}" for first, last in row_ranges]
+    blast_ranges = [f"{blast_column}${first}:{blast_column}${last}" for first, last in row_ranges]
+    active, blasted = ",".join(active_ranges), ",".join(blast_ranges)
+    active_rows = "+".join(f"ROWS({reference})" for reference in active_ranges)
+    blast_rows = "+".join(f"ROWS({reference})" for reference in blast_ranges)
+    return (f'=IF(AND(COUNT({active})={active_rows},MIN({active})>=0,SUM({active})>0,'
+            f'COUNT({blasted})={blast_rows},MIN({blasted})>=0),SUM({blasted})/SUM({active}),"")')
 
 
 def percentage_formula(numerator: str, denominator: str) -> str:
@@ -419,13 +428,20 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
     sheet["B2"].comment = Comment(
         "GEO and RECO active accounts are counted from their OVERALL worksheets. Enter active totals for the remaining campaigns.",
         "INBOUND REPLY")
+    total_ranges = []
+    numbered_rows = enumerate(campaign_rows, start=4)
+    for included, rows in groupby(numbered_rows, key=lambda item: _counts_toward_campaign_total(item[1][0])):
+        if included:
+            row_numbers = [number for number, _ in rows]
+            total_ranges.append((row_numbers[0], row_numbers[-1]))
     total_columns = ("B", "C", "E", "G", "I", "J", "K", "M", "O", "Q")
-    for column in total_columns:
-        values = f"{column}4:{column}{last_campaign_row}"
-        sheet[f"{column}{total_row}"] = f'=IF(COUNT({values})=0,"",SUM({values}))'
+    if total_ranges:
+        for column in total_columns:
+            values = ",".join(f"{column}{first}:{column}{last}" for first, last in total_ranges)
+            sheet[f"{column}{total_row}"] = f'=IF(COUNT({values})=0,"",SUM({values}))'
     sheet[f"A{total_row}"].comment = Comment(
-        "Overall blast coverage uses total DC WORKED divided by total ACTIVE TICKET across the campaigns above. "
-        "Each channel's percentage stays blank until every campaign has ACTIVE TICKET and that channel's blast count. "
+        "The totals exclude sblegal. Overall blast coverage uses total DC WORKED divided by total ACTIVE TICKET. "
+        "Each channel's percentage stays blank until every included campaign has ACTIVE TICKET and that channel's blast count. "
         "Enter zero when a campaign has no blasts for that channel.", "INBOUND REPLY")
     for blast_column, percent_column, channel in (("C", "D", "Email"), ("E", "F", "SMS"), ("G", "H", "Viber")):
         sheet[f"{blast_column}3"].comment = Comment(f"Accounts blasted through {channel}.", "INBOUND REPLY")
@@ -434,7 +450,8 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
             "Stays blank when ACTIVE TICKET is blank or zero, or the blast count is blank.", "INBOUND REPLY")
         for row in range(4, last_campaign_row + 1):
             sheet[f"{percent_column}{row}"] = percentage_formula(f"{blast_column}{row}", f"$B{row}")
-        sheet[f"{percent_column}{total_row}"] = overall_blast_formula(4, last_campaign_row, blast_column)
+        if total_ranges:
+            sheet[f"{percent_column}{total_row}"] = overall_blast_formula(total_ranges, blast_column)
     for reply_column, agent_column, percent_column in (("I", "M", "N"), ("J", "O", "P"), ("K", "Q", "R")):
         for row in range(4, last_campaign_row + 1):
             cell = sheet[f"{percent_column}{row}"]

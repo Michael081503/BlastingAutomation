@@ -132,15 +132,76 @@ class OverallBlastCoverageTests(unittest.TestCase):
         finally:
             book.close()
 
+    def test_sblegal_stays_visible_and_is_excluded_from_html_and_excel_totals(self):
+        from openpyxl import load_workbook
+        from inbound_reply_page import build_report_html
+        from test_inbound_display import table_cells
+
+        dc = read_email_source("DC.csv", csv_bytes(DC_HEADERS, [
+            ("1", "replied@example.com", "Respond Now", "Large", None, None),
+            ("2", "unmatched@example.com", "Respond Now", "SBLEGAL", None, None),
+            ("3", "pending@example.com", "Respond Now", "Zebra", None, None),
+        ]), kind="dc")
+        history = read_email_source("History.csv", csv_bytes(HISTORY_HEADERS, [
+            ("1", "replied@example.com", None, "Agent response", "2026-11-18", "Agent"),
+            ("2", "unmatched@example.com", None, "Agent response", "2026-11-18", "Agent"),
+        ]), kind="history")
+        email_report = match_email_sources(dc, history)
+        totals = self.totals()
+        totals[campaign_totals_key(self.report_date, "Zebra")] = totals[campaign_totals_key(self.report_date, "Small")]
+        totals[campaign_totals_key(self.report_date, "sblegal")] = {"active_ticket": 50, "dc_email": 10}
+        options = {"campaign_totals": totals, "email_report": email_report}
+
+        html = build_report_html("", self.report_date, "", **options)
+        self.assertEqual([row[0] for row in table_cells(html)], ["Large", "sblegal", "Zebra"])
+        footer = html.split('<tfoot aria-label="Campaign totals">')[1].split('</tfoot>')[0]
+        cells = [cell.split('</td>')[0] for cell in footer.split('<td>')[1:]]
+        self.assertEqual(cells[:9], [OVERALL_BLAST_LABEL, "1,000", "140", "14.00%", "200", "20.00%", "500", "50.00%", "2"])
+        self.assertEqual(cells[12:14], ["1", "50.00%"])
+
+        data = build_summary_workbook("", self.report_date, "", **options)
+        formulas = load_workbook(BytesIO(data))
+        cached = load_workbook(BytesIO(data), data_only=True)
+        try:
+            sheet = formulas["Summary"]
+            self.assertEqual([sheet[f"{column}5"].value for column in "ABIM"], ["sblegal", 50, 1, 1])
+            for column in ("B", "C", "E", "G", "I", "J", "K", "M", "O", "Q"):
+                ranges = f"{column}4:{column}4,{column}6:{column}6"
+                self.assertEqual(sheet[f"{column}7"].value, f'=IF(COUNT({ranges})=0,"",SUM({ranges}))')
+            self.assertIn("COUNT($B$4:$B$4,$B$6:$B$6)=ROWS($B$4:$B$4)+ROWS($B$6:$B$6)", sheet["D7"].value)
+            sheet = cached["Summary"]
+            self.assertEqual([sheet[f"{column}7"].value for column in "BCDEFGHIMN"], [1000, 140, .14, 200, .2, 500, .5, 2, 1, .5])
+        finally:
+            formulas.close()
+            cached.close()
+
+    def test_overall_totals_are_blank_when_only_sblegal_is_displayed(self):
+        from openpyxl import load_workbook
+
+        totals = {campaign_totals_key(self.report_date, "SBLEGAL"): {"active_ticket": 50, "dc_email": 10}}
+        options = {"campaign_totals": totals, "source_campaigns": ("SBLEGAL",)}
+        self.assertEqual(overall_blast_row(summary_rows("", self.report_date, "", **options))[1:], [None] * 17)
+        book = load_workbook(BytesIO(build_summary_workbook("", self.report_date, "", **options)), data_only=True)
+        try:
+            self.assertEqual(book["Summary"]["B4"].value, 50)
+            self.assertEqual([cell.value for cell in book["Summary"][5]][1:], [None] * 17)
+        finally:
+            book.close()
+
     def test_page_download_includes_excel_formulas_without_on_page_inputs(self):
         from openpyxl import load_workbook
         from streamlit.testing.v1 import AppTest
 
         with patch("branding.render_bank_branding"), patch("streamlit.file_uploader", return_value=None), \
                 patch("inbound_reply_page.inbound_report_date", return_value=self.report_date), \
-                patch("inbound_reply_page.prepare_campaign_inputs", return_value=(("Small", "Large"), {})), \
+                patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
+                patch("inbound_reply_page.prepare_campaign_inputs", return_value=(("Zebra", "Large", "SBLEGAL"), {})), \
                 patch("streamlit.download_button") as downloads:
-            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py"))
+            app.session_state["inbound_reply_campaign_totals"] = {
+                campaign_totals_key(self.report_date, "SBLEGAL"): {"active_ticket": 50, "dc_email": 10},
+            }
+            app.run(timeout=20)
             self.assertFalse(app.exception)
             self.assertEqual(len(app.number_input), 0)
             call = next(call for call in reversed(downloads.call_args_list)
@@ -151,8 +212,10 @@ class OverallBlastCoverageTests(unittest.TestCase):
                 self.assertIsNone(sheet["B4"].value)
                 self.assertIsNone(sheet["C4"].value)
                 self.assertIn("C4/$B4", sheet["D4"].value)
-                self.assertEqual(sheet["A6"].value, OVERALL_BLAST_LABEL)
-                self.assertEqual(sheet["D6"].data_type, "f")
+                self.assertEqual([cell.value for cell in sheet[5][:3]], ["sblegal", 50, 10])
+                self.assertEqual(sheet["A7"].value, OVERALL_BLAST_LABEL)
+                self.assertEqual(sheet["B7"].value, '=IF(COUNT(B4:B4,B6:B6)=0,"",SUM(B4:B4,B6:B6))')
+                self.assertEqual(sheet["D7"].data_type, "f")
                 self.assertEqual(book.calculation.calcMode, "auto")
             finally:
                 book.close()
