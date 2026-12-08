@@ -102,7 +102,7 @@ class WorkflowPageTests(unittest.TestCase):
         csv_upload.name = "NEGATIVE B2 - CARDS.csv"
         workbook = Workbook()
         workbook.active.append(["primary_key", "cardnumber", "FullName", "email", "phone", "Terms", "OB"])
-        workbook.active.append(["000000000000000003", "CARD3", "Excel Person", None, "09181234567", "COL3", 20000])
+        workbook.active.append(["000000000000000003", "CARD3", "Excel Person", "excel@example.com", "09181234567", "COL3", 20000])
         workbook.active.append(["000000000000000001", "OTHER-CARD", "Duplicate", "duplicate@example.com", "09191234567", "OTHER", 99999])
         output = BytesIO()
         workbook.save(output)
@@ -123,14 +123,29 @@ class WorkflowPageTests(unittest.TestCase):
             self.assertTrue(call.kwargs["accept_multiple_files"])
             self.assertEqual(set(call.kwargs["type"]), {"csv", "xlsx"})
             result = app.session_state[prefix + "result"]
-            self.assertEqual([file.count for file in result["bundle"].files], [2, 2, 2])
+            self.assertEqual([file.count for file in result["bundle"].files], [3, 2, 2])
             email = csv_rows(result["bundle"].files[0])
-            self.assertEqual([row["Account No."] for row in email], ["000000000000000002", "000000000000000001"])
-            self.assertEqual([row["Collector"] for row in email], ["COL2", "COL1"])
-            self.assertEqual(email[1]["REMARKS"], "csv@example.com | EMAIL SENT | COL1")
+            self.assertEqual([row["Account No."] for row in email],
+                             ["000000000000000003", "000000000000000002", "000000000000000001"])
+            self.assertEqual([row["Collector"] for row in email], ["COL3", "COL2", "COL1"])
+            self.assertEqual(email[2]["REMARKS"], "csv@example.com | EMAIL SENT | COL1")
             for file in result["bundle"].files[1:]:
                 self.assertEqual([row["Account number"] for row in csv_rows(file)], ["000000000000000003", "000000000000000001"])
                 self.assertEqual([row["Mobile Number"] for row in csv_rows(file)], ["9181234567", "9171234567"])
+            combined = download.call_args_list[0]
+            self.assertEqual(combined.args[2], "AUTOSTAT_B2_B4.xlsx")
+            self.assertEqual(combined.kwargs["type"], "primary")
+            self.assertFalse(next(panel for panel in app.expander if panel.label == "More downloads").proto.expanded)
+            exported = load_workbook(BytesIO(combined.args[1]()))
+            try:
+                self.assertEqual(exported.sheetnames, ["B2_B4_Email", "B2_B4_SMS", "B2_B4_Viber"])
+                for index, sheet in enumerate(exported):
+                    account_header, column = ("Account No.", "B") if index == 0 else ("Account number", "A")
+                    accounts = [row[account_header] for row in csv_rows(result["bundle"].files[index])]
+                    self.assertEqual([cell.value for cell in sheet[column][1:]], accounts)
+                    self.assertTrue({"000000000000000001", "000000000000000003"} <= set(accounts))
+            finally:
+                exported.close()
             app.run(timeout=20)
             self.assertEqual(app.session_state[prefix + "result"]["timestamp"], result["timestamp"])
             for excel in (True, False):

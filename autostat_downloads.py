@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def render_autostat_downloads(
     channel_keys: tuple[str, ...] | None = None,
     protect_csv_identifiers: bool = False,
 ) -> None:
-    """Offer separate channel files first, with ZIP and combined Excel alternatives."""
+    """Offer channel files and a ZIP, with a primary combined workbook in compact mode."""
     channels = [Path(file.filename).stem.rsplit("_", 1)[-1] for file in bundle.files]
 
     def combined():
@@ -51,22 +52,22 @@ def render_autostat_downloads(
 
     if compact:
         combined()
+    with st.expander("More downloads") if compact else nullcontext():
+        columns = [None] * len(bundle.files) if compact else st.columns(len(bundle.files))
+        for index, (column, channel, file) in enumerate(zip(columns, channels, bundle.files)):
+            with st.container() if compact else column:
+                if show_counts:
+                    st.caption(f"{channel}: {file.count:,} valid accounts")
+                filename = Path(file.filename).with_suffix(".xlsx").name if excel_output else file.filename
+                data = partial(build_autostat_channel_excel, file) if excel_output else (
+                    partial(build_export_csv, file) if protect_csv_identifiers else file.data
+                )
+                st.download_button(
+                    f"Download {filename}", data,
+                    filename, mime=XLSX_MIME if excel_output else "text/csv", on_click="ignore",
+                    key=channel_keys[index] if channel_keys else f"{state_prefix}download_{index}",
+                    type="secondary" if compact else "primary",
+                )
         archive()
-    columns = [None] * len(bundle.files) if compact else st.columns(len(bundle.files))
-    for index, (column, channel, file) in enumerate(zip(columns, channels, bundle.files)):
-        with st.container() if compact else column:
-            if show_counts:
-                st.caption(f"{channel}: {file.count:,} valid accounts")
-            filename = Path(file.filename).with_suffix(".xlsx").name if excel_output else file.filename
-            data = partial(build_autostat_channel_excel, file) if excel_output else (
-                partial(build_export_csv, file) if protect_csv_identifiers else file.data
-            )
-            st.download_button(
-                f"Download {filename}", data,
-                filename, mime=XLSX_MIME if excel_output else "text/csv", on_click="ignore",
-                key=channel_keys[index] if channel_keys else f"{state_prefix}download_{index}",
-                type="secondary" if compact else "primary",
-            )
     if not compact:
-        archive()
         combined()
