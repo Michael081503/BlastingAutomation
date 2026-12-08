@@ -20,7 +20,7 @@ from inbound_reply import (
 )
 
 
-INBOUND_SUMMARY_VERSION = 15
+INBOUND_SUMMARY_VERSION = 16
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
 OVERALL_BLAST_COVERAGE_VERSION = 2
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
@@ -139,7 +139,7 @@ def summary_rows(campaign: str, report_date: date, sent_to_ops: str, viber_repor
                 cells[reply_index] = counts.unique_people
                 if channel == "sms" and sms_touches is not None:
                     worked = sms_touches[normalized_campaign(counts.campaign)]
-                elif channel == "email":
+                elif channel == "email" or (channel == "viber" and getattr(report, "match_mode", "phone") == "phone"):
                     worked = counts.agent_replied
                 else:
                     worked = counts.matched_both_files

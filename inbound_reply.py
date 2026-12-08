@@ -15,7 +15,8 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 14
+VIBER_REPLY_VERSION = 16
+VIBER_REPLY_WINDOW_DAYS = 2
 SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
@@ -496,13 +497,26 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
                             clients, touches, client_touches=tuple(outcomes))
 
 
+def _matches_reply_day(customer_days: set[date | None], agent_days: set[date | None], *,
+                       allow_later_replies: bool) -> bool:
+    if None in customer_days or None in agent_days or not customer_days.isdisjoint(agent_days):
+        return True
+    if not allow_later_replies:
+        return False
+    agent_ordinals = {day.toordinal() for day in agent_days if day is not None}
+    return any(day.toordinal() + offset in agent_ordinals
+               for day in customer_days if day is not None
+               for offset in range(1, VIBER_REPLY_WINDOW_DAYS + 1))
+
+
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,
-                        agent_replied_source: str, match_mode: str) -> ViberReplyReport:
+                        agent_replied_source: str, match_mode: str,
+                        allow_later_replies: bool = True) -> ViberReplyReport:
     """Phone reports count customer replies, matching agent responses within each campaign."""
     if agent_replied_source not in SOURCE_NAMES or match_mode not in MATCH_MODES:
         raise InboundReplyError("Choose the agent-replied file and a person matching rule.")
     sources = dict(zip(SOURCE_NAMES, (message_logs, campaign_replies)))
-    same_day = match_mode == "phone" and all(source.has_reply_dates for source in sources.values())
+    match_dates = match_mode == "phone" and all(source.has_reply_dates for source in sources.values())
     # Retain the legacy name matcher; phone matching requires an actual number.
     alternate_ids = defaultdict(set)
     if match_mode == "name":
@@ -534,20 +548,20 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
                 "label": campaign_labels[campaign_key], "message_logs": 0, "campaign_replies": 0,
             })
             group[source_name] += 1
-            if same_day:
+            if match_dates:
                 days[source_name][identity, campaign_key].update((None,) if row.undated_source else row.reply_days)
     if match_mode == "phone":
         customer_source = next(source for source in SOURCE_NAMES if source != agent_replied_source)
         customers = {}
         for identity, person in people.items():
             person.campaigns = {key: group for key, group in person.campaigns.items() if group[customer_source]}
-            if same_day:
+            if match_dates:
                 for key, group in person.campaigns.items():
                     match_key = (identity, key)
                     customer_days = days[customer_source].get(match_key, set())
-                    agent_days = days[agent_replied_source].get(match_key, ())
-                    group["agent_replied"] = bool(group[agent_replied_source]) and (
-                        None in customer_days or None in agent_days or not customer_days.isdisjoint(agent_days))
+                    agent_days = days[agent_replied_source].get(match_key, set())
+                    group["agent_replied"] = bool(group[agent_replied_source]) and _matches_reply_day(
+                        customer_days, agent_days, allow_later_replies=allow_later_replies)
             if person.campaigns:
                 customers[identity] = person
         people = customers

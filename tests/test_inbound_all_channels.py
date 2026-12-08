@@ -73,15 +73,18 @@ class MultipleReplyUploadTests(unittest.TestCase):
                     self.assertTrue(call.kwargs["accept_multiple_files"])
             for channel in ("sms", "viber", "email"):
                 totals = app.session_state[f"inbound_reply_{channel}_result"]["report"].totals
-                self.assertEqual((totals.unique_people, totals.agent_replied, totals.awaiting_reply), (4, 2, 2))
+                expected = (4, 3, 1) if channel == "viber" else (4, 2, 2)
+                self.assertEqual((totals.unique_people, totals.agent_replied, totals.awaiting_reply), expected)
             call = next(call for call in downloads.call_args_list
                         if call.kwargs.get("key") == "inbound_reply_summary_download")
             book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
             try:
                 for name, contact in (("SMS", "09201234567"), ("Viber", "09201234567"), ("Email", "dan@example.com")):
                     sheet = book[f"{name} Unreplied"]
-                    headers, _, pending_row = list(sheet.values)[2:]
-                    self.assertEqual(sheet["B2"].value, 2)
+                    headers, *pending_rows = list(sheet.values)[2:]
+                    self.assertEqual(len(pending_rows), 1 if name == "Viber" else 2)
+                    self.assertEqual(sheet["B2"].value, len(pending_rows))
+                    pending_row = pending_rows[-1]
                     self.assertEqual(pending_row[headers.index("Source: Notes")], "Pending from second file")
                     self.assertEqual(pending_row[headers.index("Source: sender" if name == "Email" else "Source: Phone")],
                                      contact)
@@ -273,20 +276,28 @@ class AllChannelsPageTests(unittest.TestCase):
             finally:
                 book.close()
 
-    def test_agent_worked_and_same_day_unreplied_counts_on_page_and_in_excel(self):
+    def test_viber_counts_replies_within_two_days_on_page_and_in_excel(self):
         from streamlit.testing.v1 import AppTest
 
         phone_headers = ("Phone", "Campaign", "Timestamp")
         customers = [("09171234567", "A", "23/11/2026, 8:00am"),
                      ("09171234567", "A", "24/11/2026, 8:00am"),
                      ("09181234567", "A", "24/11/2026, 8:00am"),
-                     ("09191234567", "A", "24/11/2026, 8:00am")]
+                     ("09191234567", "A", "24/11/2026, 8:00am"),
+                     ("09201234567", "A", "24/11/2026, 8:00am"),
+                     ("09211234567", "A", "24/11/2026, 8:00am")]
         agents = [("+63 917 123 4567", "A", "2026-11-24T10:00:00Z"),
-                  ("09181234567", "A", "2026-11-24T16:01:00Z")]
+                  ("09181234567", "A", "2026-11-25T16:01:00Z"),
+                  ("09201234567", "A", "2026-11-23T10:00:00Z"),
+                  ("09211234567", "A", "2026-11-26T16:01:00Z")]
         uploads = {}
         for channel in ("sms", "viber"):
             uploads[f"inbound_reply_{channel}_1_upload"] = Upload("agents.csv", csv_bytes(phone_headers, agents))
             uploads[f"inbound_reply_{channel}_2_upload"] = Upload("customers.csv", csv_bytes(phone_headers, customers))
+        uploads["inbound_reply_viber_1_upload"] = [
+            Upload("agents-through-nov24.csv", csv_bytes(phone_headers, [agents[0], agents[2]])),
+            Upload("agents-nov26-27.csv", csv_bytes(phone_headers, [agents[1], agents[3]])),
+        ]
         uploads["inbound_reply_email_2_upload"] = Upload("dc.xlsx", workbook_bytes([("Checking", [
             ("sender", "Campaign", "Date", "Date_created", "date"),
             ("ana@example.com", "A", date(2026, 11, 24), date(2026, 11, 24), "Tuesday"),
@@ -308,15 +319,17 @@ class AllChannelsPageTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             summary = next(call.args[0] for call in html.call_args_list if "AGENT WORKED" in call.args[0])
-            self.assertEqual(table_cells(summary)[0][12:], ["1", "33.33%", "2", "66.67%", "2", "66.67%"])
+            self.assertEqual(table_cells(summary)[0][12:], ["1", "33.33%", "4", "80.00%", "2", "40.00%"])
             call = next(call for call in downloads.call_args_list
                         if call.kwargs.get("key") == "inbound_reply_summary_download")
             with BytesIO(call.kwargs["data"]()) as data:
                 book = load_workbook(data, data_only=True)
                 try:
-                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [1, 2, 2])
+                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [1, 4, 2])
                     self.assertEqual([book[name]["B2"].value for name in
-                                      ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [2, 2, 3])
+                                      ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, 3, 3])
+                    self.assertEqual([book["Viber Unreplied"][f"D{row}"].value for row in (4, 5, 6)],
+                                     ["09191234567", "09201234567", "09211234567"])
                     self.assertEqual(book["Summary"]["M5"].value, 0)
                 finally:
                     book.close()

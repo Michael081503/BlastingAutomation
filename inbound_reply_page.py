@@ -11,7 +11,8 @@ from functools import partial
 import streamlit as st
 
 from inbound_reply import (
-    VIBER_REPLY_VERSION, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE, INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
+    VIBER_REPLY_VERSION, VIBER_REPLY_WINDOW_DAYS, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
+    INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
     build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
     match_client_touches, match_viber_sources, normalized_phone, people_rows, read_reply_source,
@@ -338,7 +339,8 @@ def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLoo
             else:
                 if lookup is not None:
                     replied = apply_phone_campaign_lookup(replied, lookup)
-                report = match_viber_sources(accounts, replied, agent_replied_source="campaign_replies", match_mode="phone")
+                report = match_viber_sources(accounts, replied, agent_replied_source="campaign_replies",
+                                             match_mode="phone", allow_later_replies=False)
             cached = {"signature": signature, "report": report}
         except InboundReplyError as error:
             cached = {"signature": signature, "error": str(error)}
@@ -559,7 +561,8 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
         st.caption(
             "Matching uses phone numbers, normalizing spaces, punctuation and Philippine +63/0 formats. "
             "Names are shown for reference. Rows without a usable phone number are excluded and counted. "
-            "An agent reply takes priority over pending entries for the same phone number and campaign. "
+            f"An agent reply on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} days counts "
+            "for the same phone number and campaign. "
             "Numbers found only in the customer replies await an agent reply. "
             "Numbers found only in the agent replies are outside the customer-reply population."
         )
