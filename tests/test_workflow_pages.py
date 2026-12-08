@@ -92,86 +92,84 @@ class WorkflowPageTests(unittest.TestCase):
             self.assertFalse(any("AutoStat" in panel.label for panel in app.expander))
             self.assertFalse(any(heading.value == "B2 files" for heading in app.subheader))
 
-    def test_autostat_bucket_modes_compile_multiple_files_and_deliver_all_channels(self):
-        for bucket in (2, 4):
-            with self.subTest(bucket=bucket):
-                prefix = f"autostat_b{bucket}_"
-                csv_upload = Upload(
-                    b"cardnumber,primary_key,FullName,email,phone,Terms,OB\n"
-                    b"CARD1,000000000000000001,CSV Person,csv@example.com,+639171234567,COL1,9\n"
-                    b"CARD2,000000000000000002,Email only,only@example.com,123,COL2,1000\n"
-                )
-                csv_upload.name = f"NEGATIVE B{bucket} - CARDS.csv"
-                workbook = Workbook()
-                workbook.active.append(["primary_key", "cardnumber", "FullName", "email", "phone", "Terms", "OB"])
-                workbook.active.append(["000000000000000003", "CARD3", "Excel Person", None, "09181234567", "COL3", 20000])
-                workbook.active.append(["000000000000000001", "OTHER-CARD", "Duplicate", "duplicate@example.com", "09191234567", "OTHER", 99999])
-                output = BytesIO()
-                workbook.save(output)
-                workbook.close()
-                excel_upload = Upload(output.getvalue())
-                excel_upload.name = f"NEGATIVE B{bucket} - BEL.xlsx"
-                files = [csv_upload, excel_upload]
+    def test_autostat_combines_b2_and_b4_files_and_delivers_all_channels(self):
+        prefix = "autostat_b2_"
+        csv_upload = Upload(
+            b"cardnumber,primary_key,FullName,email,phone,Terms,OB\n"
+            b"CARD1,000000000000000001,CSV Person,csv@example.com,+639171234567,COL1,9\n"
+            b"CARD2,000000000000000002,Email only,only@example.com,123,COL2,1000\n"
+        )
+        csv_upload.name = "NEGATIVE B2 - CARDS.csv"
+        workbook = Workbook()
+        workbook.active.append(["primary_key", "cardnumber", "FullName", "email", "phone", "Terms", "OB"])
+        workbook.active.append(["000000000000000003", "CARD3", "Excel Person", None, "09181234567", "COL3", 20000])
+        workbook.active.append(["000000000000000001", "OTHER-CARD", "Duplicate", "duplicate@example.com", "09191234567", "OTHER", 99999])
+        output = BytesIO()
+        workbook.save(output)
+        workbook.close()
+        excel_upload = Upload(output.getvalue())
+        excel_upload.name = "NEGATIVE B4 - BEL.xlsx"
+        files = [csv_upload, excel_upload]
 
-                def uploader(label, **kwargs):
-                    return files if kwargs.get("key") == prefix + "uploads" else None
+        def uploader(label, **kwargs):
+            return files if kwargs.get("key") == prefix + "uploads" else None
 
-                with patch("streamlit.file_uploader", side_effect=uploader) as upload, patch("streamlit.download_button") as download:
-                    app = AppTest.from_file(str(ROOT / "pages" / "AUTOSTAT.py")).run(timeout=20)
-                    app.radio(key="autostat_upload_type").set_value(f"B{bucket}").run(timeout=20)
-                    self.assertEqual(len(app.exception), 0)
-                    self.assertEqual(len(app.error), 0)
-                    call = next(call for call in upload.call_args_list if call.kwargs["key"] == prefix + "uploads")
-                    self.assertTrue(call.kwargs["accept_multiple_files"])
-                    self.assertEqual(set(call.kwargs["type"]), {"csv", "xlsx"})
-                    result = app.session_state[prefix + "result"]
-                    self.assertEqual([file.count for file in result["bundle"].files], [2, 2, 2])
-                    email = csv_rows(result["bundle"].files[0])
-                    self.assertEqual([row["Account No."] for row in email], ["000000000000000002", "000000000000000001"])
-                    self.assertEqual([row["Collector"] for row in email], ["COL2", "COL1"])
-                    self.assertEqual(email[1]["REMARKS"], "csv@example.com | EMAIL SENT | COL1")
-                    for file in result["bundle"].files[1:]:
-                        self.assertEqual([row["Account number"] for row in csv_rows(file)], ["000000000000000003", "000000000000000001"])
-                        self.assertEqual([row["Mobile Number"] for row in csv_rows(file)], ["9181234567", "9171234567"])
-                    app.run(timeout=20)
-                    self.assertEqual(app.session_state[prefix + "result"]["timestamp"], result["timestamp"])
-                    for excel in (True, False):
-                        if not excel:
-                            app.selectbox(key=prefix + "output_format").select("CSV (.csv)").run(timeout=20)
-                        calls = {call.kwargs.get("key"): call for call in download.call_args_list}
-                        zip_call = calls[prefix + "zip"]
-                        self.assertTrue(zip_call.args[2].endswith("_Excel.zip" if excel else "_CSV.zip"))
-                        data = zip_call.args[1]()
-                        with ZipFile(BytesIO(data)) as archive:
-                            expected_names = [f"AUTOSTAT_B{bucket}_{channel}.{'xlsx' if excel else 'csv'}" for channel in ("Email", "SMS", "Viber")]
-                            self.assertEqual(archive.namelist(), expected_names)
-                            for index, name in enumerate(expected_names):
-                                single = calls[prefix + f"download_{index}"]
-                                self.assertEqual(single.args[2], name)
-                                if excel:
-                                    book = load_workbook(BytesIO(archive.read(name)))
-                                    account_column = "B" if index == 0 else "A"
-                                    self.assertTrue(all(cell.value.startswith("00000000000000000") and cell.data_type == "s"
-                                                        and cell.number_format == "@" for cell in book.active[account_column][1:]))
-                                    book.close()
-                                else:
-                                    self.assertEqual(archive.read(name), single.args[1]())
-                                    rows = list(csv.DictReader(StringIO(archive.read(name).decode('cp1252'))))
-                                    original = csv_rows(result['bundle'].files[index])
-                                    for row, source in zip(rows, original, strict=True):
-                                        for header, value in source.items():
-                                            expected = '\t' + value if value and header in ('Account No.', 'Account number', 'Mobile Number') else value
-                                            self.assertEqual(row[header], expected)
-                    replacement = Upload(b"cardnumber,primary_key,email,phone\nCARD9,000009,updated@example.com,09191234567\n")
-                    replacement.name = csv_upload.name
-                    files[0] = replacement
-                    app.run(timeout=20)
-                    self.assertEqual(len(app.error), 0)
-                    self.assertIn("000009", {row["Account No."] for row in csv_rows(app.session_state[prefix + "result"]["bundle"].files[0])})
-                    files.clear()
-                    app.run(timeout=20)
-                    self.assertNotIn(prefix + "result", app.session_state)
-                    self.assertEqual(len(app.get("download_button")), 0)
+        with patch("streamlit.file_uploader", side_effect=uploader) as upload, patch("streamlit.download_button") as download:
+            app = AppTest.from_file(str(ROOT / "pages" / "AUTOSTAT.py")).run(timeout=20)
+            app.radio(key="autostat_upload_type").set_value("B2 & B4").run(timeout=20)
+            self.assertEqual(len(app.exception), 0)
+            self.assertEqual(len(app.error), 0)
+            call = next(call for call in upload.call_args_list if call.kwargs["key"] == prefix + "uploads")
+            self.assertTrue(call.kwargs["accept_multiple_files"])
+            self.assertEqual(set(call.kwargs["type"]), {"csv", "xlsx"})
+            result = app.session_state[prefix + "result"]
+            self.assertEqual([file.count for file in result["bundle"].files], [2, 2, 2])
+            email = csv_rows(result["bundle"].files[0])
+            self.assertEqual([row["Account No."] for row in email], ["000000000000000002", "000000000000000001"])
+            self.assertEqual([row["Collector"] for row in email], ["COL2", "COL1"])
+            self.assertEqual(email[1]["REMARKS"], "csv@example.com | EMAIL SENT | COL1")
+            for file in result["bundle"].files[1:]:
+                self.assertEqual([row["Account number"] for row in csv_rows(file)], ["000000000000000003", "000000000000000001"])
+                self.assertEqual([row["Mobile Number"] for row in csv_rows(file)], ["9181234567", "9171234567"])
+            app.run(timeout=20)
+            self.assertEqual(app.session_state[prefix + "result"]["timestamp"], result["timestamp"])
+            for excel in (True, False):
+                if not excel:
+                    app.selectbox(key=prefix + "output_format").select("CSV (.csv)").run(timeout=20)
+                calls = {call.kwargs.get("key"): call for call in download.call_args_list}
+                zip_call = calls[prefix + "zip"]
+                self.assertTrue(zip_call.args[2].endswith("_Excel.zip" if excel else "_CSV.zip"))
+                data = zip_call.args[1]()
+                with ZipFile(BytesIO(data)) as archive:
+                    expected_names = [f"AUTOSTAT_B2_B4_{channel}.{'xlsx' if excel else 'csv'}" for channel in ("Email", "SMS", "Viber")]
+                    self.assertEqual(archive.namelist(), expected_names)
+                    for index, name in enumerate(expected_names):
+                        single = calls[prefix + f"download_{index}"]
+                        self.assertEqual(single.args[2], name)
+                        if excel:
+                            book = load_workbook(BytesIO(archive.read(name)))
+                            account_column = "B" if index == 0 else "A"
+                            self.assertTrue(all(cell.value.startswith("00000000000000000") and cell.data_type == "s"
+                                                and cell.number_format == "@" for cell in book.active[account_column][1:]))
+                            book.close()
+                        else:
+                            self.assertEqual(archive.read(name), single.args[1]())
+                            rows = list(csv.DictReader(StringIO(archive.read(name).decode('cp1252'))))
+                            original = csv_rows(result['bundle'].files[index])
+                            for row, source in zip(rows, original, strict=True):
+                                for header, value in source.items():
+                                    expected = '\t' + value if value and header in ('Account No.', 'Account number', 'Mobile Number') else value
+                                    self.assertEqual(row[header], expected)
+            replacement = Upload(b"cardnumber,primary_key,email,phone\nCARD9,000009,updated@example.com,09191234567\n")
+            replacement.name = csv_upload.name
+            files[0] = replacement
+            app.run(timeout=20)
+            self.assertEqual(len(app.error), 0)
+            self.assertIn("000009", {row["Account No."] for row in csv_rows(app.session_state[prefix + "result"]["bundle"].files[0])})
+            files.clear()
+            app.run(timeout=20)
+            self.assertNotIn(prefix + "result", app.session_state)
+            self.assertEqual(len(app.get("download_button")), 0)
 
     def test_mixed_workbook_keeps_geo_and_reco_grouped_exports_on_main_page(self):
         upload = Upload(mixed_workbook())

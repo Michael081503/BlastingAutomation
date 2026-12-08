@@ -235,7 +235,7 @@ class B2AutostatPageTests(unittest.TestCase):
         upload = Upload(b"cardnumber,primary_key,email,phone,Collector,Terms\nCARD-1,000001,one@example.com,09171234567,OLD,AGENT1\n")
         with patch("streamlit.file_uploader", side_effect=lambda label, **kw: [upload] if kw.get("key") == "autostat_b2_uploads" else []):
             app = AppTest.from_file(str(ROOT / "pages" / "AUTOSTAT.py")).run(timeout=20)
-            app.radio(key="autostat_upload_type").set_value("B2").run(timeout=20)
+            app.radio(key="autostat_upload_type").set_value("B2 & B4").run(timeout=20)
             self.assertEqual(len(app.exception), 0)
             account = next(widget for widget in app.selectbox if widget.label == "Account number column")
             self.assertEqual(account.value, 1)
@@ -258,7 +258,7 @@ class B2AutostatPageTests(unittest.TestCase):
         with patch("streamlit.file_uploader", side_effect=uploader):
             app = AppTest.from_file(str(ROOT / "pages" / "AUTOSTAT.py")).run(timeout=20)
             self.assertEqual(len(app.exception), 0)
-            app.radio(key="autostat_upload_type").set_value("B2").run(timeout=20)
+            app.radio(key="autostat_upload_type").set_value("B2 & B4").run(timeout=20)
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(app.text_input(key="autostat_b2_remark_by").value, "MBURGOS")
             self.assertTrue(app.text_input(key="autostat_b2_remark_by").proto.disabled)

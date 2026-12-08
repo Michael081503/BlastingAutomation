@@ -811,7 +811,7 @@ class StartupTests(unittest.TestCase):
             assert [file.count for file in bundle.files] == [2, 2]
             assert len(bundle.summary) == 2
             assert autostat.AUTOSTAT_VERSION == 18
-            assert autostat_page.AUTOSTAT_PAGE_VERSION == 13
+            assert autostat_page.AUTOSTAT_PAGE_VERSION == 14
             assert refresh_application_modules() == set()
         """)
 
@@ -1055,7 +1055,7 @@ class StartupTests(unittest.TestCase):
             from app_startup import refresh_application_modules
             refreshed = refresh_application_modules()
             assert 'autostat_page' in refreshed
-            assert autostat_page.AUTOSTAT_PAGE_VERSION == 13
+            assert autostat_page.AUTOSTAT_PAGE_VERSION == 14
             assert autostat_page.render_autostat.__name__ == 'render_autostat'
             assert refresh_application_modules() == set()
         """)
@@ -1312,10 +1312,10 @@ class StartupTests(unittest.TestCase):
             refreshed = refresh_application_modules()
             assert {'b2_autostat', 'autostat_page', 'upload_state'} <= refreshed
             assert callable(b2_autostat.build_b4_autostat_exports)
-            assert autostat_page.build_b4_autostat_exports is b2_autostat.build_b4_autostat_exports
+            assert autostat_page.BUCKET_AUTOSTAT_WORKBOOK == b2_autostat.BUCKET_AUTOSTAT_WORKBOOK
             assert {'autostat_b4_uploads', 'b4_autostat_uploads'} <= set(upload_state.UPLOAD_KEYS)
             assert {'autostat_b4_result', 'b4_autostat_result'} <= upload_state.FILE_STATE_KEYS
-            assert autostat_page.AUTOSTAT_PAGE_VERSION == 13
+            assert autostat_page.AUTOSTAT_PAGE_VERSION == 14
             assert refresh_application_modules() == set()
         """)
 

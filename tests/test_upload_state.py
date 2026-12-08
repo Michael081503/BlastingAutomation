@@ -93,12 +93,12 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertNotIn("geo_autostat_result", app.session_state)
             self.assertIn("source_upload_clear_2", seen)
 
-    def test_autostat_clear_removes_every_file_in_standard_and_b2_modes(self):
+    def test_autostat_clear_removes_every_file_in_standard_and_combined_modes(self):
         upload = Upload("contacts.csv", b"primary_key,email,phone\n00001,one@example.com,09171234567\n")
-        for mode, prefix in (("Standard", "autostat_"), ("B2", "autostat_b2_")):
+        for mode, prefix in (("Standard", "autostat_"), ("B2 & B4", "autostat_b2_")):
             with self.subTest(mode=mode), patch("streamlit.file_uploader", side_effect=lambda label, **kw: [upload, upload] if kw["key"] == prefix + "uploads" else []):
                 app = AppTest.from_file(str(ROOT / "pages" / "AUTOSTAT.py")).run(timeout=20)
-                if mode == "B2":
+                if mode == "B2 & B4":
                     app.radio(key="autostat_upload_type").set_value(mode).run(timeout=20)
                 app.text_input(key=prefix + "remark_by").set_value("CUSTOM").run(timeout=20)
                 self.assertFalse(any(button.key == prefix + "prepare" for button in app.button))

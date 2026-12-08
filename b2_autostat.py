@@ -19,6 +19,7 @@ TEN_DIGIT_PHONE_VERSION = 1
 B2_B4_REMARK_DATE_VERSION = 1
 B2_PRIMARY_KEY_VERSION = 1
 B2_COLLECTOR_TERMS_VERSION = 2
+BUCKET_AUTOSTAT_WORKBOOK = "AUTOSTAT_B2_B4"
 B2_EMAIL_HEADERS = (
     "Name", "Account No.", "STATUS CODE", "REMARKS", "REMARKS BY", "REMARKS DATE", "Email", "Collector",
 )
@@ -61,22 +62,24 @@ def _text(value) -> str:
 
 def build_b2_autostat_exports(
     sources: list[B2ActivitySource], *, timestamp: datetime | None,
-    remark_by: str = AUTOSTAT_REMARK_BY, default_collector: str = "", encoding: str = "cp1252", bucket: int = 2,
+    remark_by: str = AUTOSTAT_REMARK_BY, default_collector: str = "", encoding: str = "cp1252", bucket: int | None = 2,
 ) -> AutostatBundle:
-    """Fill template fields from current uploads, keeping one contact per account and identity."""
+    """Build activity logs for one bucket, or combine B2 and B4 when bucket is None."""
     remark_by = AUTOSTAT_REMARK_BY
-    if bucket not in (2, 4):
+    if bucket not in (2, 4, None):
         raise AutomationError("Choose B2 or B4 for the activity template.")
+    bucket_label = "B2 & B4" if bucket is None else f"B{bucket}"
+    workbook_name = BUCKET_AUTOSTAT_WORKBOOK if bucket is None else f"AUTOSTAT_{bucket_label}"
     if not sources:
-        raise AutomationError(f"Select at least one B{bucket} source sheet.")
+        raise AutomationError(f"Select at least one {bucket_label} source sheet.")
     time_text = "" if timestamp is None else timestamp.strftime("%m/%d/%Y %H:%M:%S")
     channels = {"Email": [], "Phone": []}
     seen = {"email": set(), "viber": set()}
     summaries = []
     for selection in sources:
         headers = {normalize_header(header) for header in selection.source.sheet.headers}
-        if bucket == 4 and {"accountkey", "contractnumber", "bucketcode"} <= headers and "primarykey" not in headers:
-            raise AutomationError("Upload the B4 CARDS/BEL output files containing primary_key, not the full endorsement database.")
+        if bucket != 2 and {"accountkey", "contractnumber", "bucketcode"} <= headers and "primarykey" not in headers:
+            raise AutomationError(f"Upload the {bucket_label} CARDS/BEL output files containing primary_key.")
         source = replace(selection.source, sheet=b2_account_sheet(selection.source.sheet))
         identity_column = _source_id_column(source.sheet.headers)
         ob_column = source_column_positions(source.sheet.headers).get("OB")
@@ -136,7 +139,7 @@ def build_b2_autostat_exports(
             yield row
 
     return _bundle([
-        _log_file(f"AUTOSTAT_B{bucket}_{channel}.csv", B2_EMAIL_HEADERS if channel == "Email" else B2_PHONE_HEADERS,
+        _log_file(f"{workbook_name}_{channel}.csv", B2_EMAIL_HEADERS if channel == "Email" else B2_PHONE_HEADERS,
                   activity_rows(channel), encoding)
         for channel in B2_CHANNELS
     ], summaries)

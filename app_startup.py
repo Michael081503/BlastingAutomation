@@ -194,7 +194,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
         ), ("autostat", "automation", "export_config")),
         ("b2_page", ("render_b2_page", "BROWSER_DOWNLOADS_ONLY_VERSION", "B4_PAGE_VERSION", "B2_COMPACT_DOWNLOADS_VERSION", "ZIP_FORMAT_VERSION", "B2_B4_CSV_PROTECTION_VERSION", "upload_widget_key", "render_agent_availability"), ("b2_matching", "autostat", "automation", "exports", "folder_output", "export_config", "upload_state", "agent_availability_page")),
         ("b2_autostat", (
-            "B2_AUTOSTAT_VERSION", "B2_EMAIL_HEADERS", "B2_PHONE_HEADERS", "B2ActivitySource",
+            "B2_AUTOSTAT_VERSION", "B2_EMAIL_HEADERS", "B2_PHONE_HEADERS", "BUCKET_AUTOSTAT_WORKBOOK", "B2ActivitySource",
             "TEN_DIGIT_PHONE_VERSION",
             "b2_metadata_columns", "build_b2_autostat_exports", "B2_PRIMARY_KEY_VERSION", "b2_account_sheet",
             "B2_COLLECTOR_TERMS_VERSION",
@@ -211,7 +211,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
         ("inbound_reply_page", ("INBOUND_REPLY_PAGE_VERSION", "VIBER_MATCHING_PAGE_VERSION", "EMAIL_MATCHING_PAGE_VERSION", "GROUPED_SUMMARY_OUTPUT_VERSION", "VISIBLE_WORKSPACE_SECTIONS_VERSION", "SMS_MATCHING_PAGE_VERSION", "AGENT_FIRST_UPLOADS_VERSION", "READABLE_SUMMARY_HEADERS_VERSION", "REPORT_SETTINGS_REMOVED_VERSION", "PL_RECOVERY_LOOKUP_VERSION", "EMAIL_CAMPAIGN_LOOKUP_VERSION", "PHONE_CAMPAIGN_LOOKUP_VERSION", "prepare_campaign_inputs", "render_campaign_lookup", "render_inbound_reply"), ("upload_state", "inbound_reply", "inbound_email", "inbound_campaign_lookup", "inbound_summary")),
         ("autostat_page", (
             "render_autostat", "AUTOSTAT_PAGE_VERSION", "COMPACT_SUMMARY_VERSION", "GROUPED_SOURCE_SETTINGS_VERSION",
-            "B2_UPLOAD_VERSION", "DEDICATED_BUCKET_UPLOADS_VERSION", "upload_widget_key",
+            "B2_UPLOAD_VERSION", "DEDICATED_BUCKET_UPLOADS_VERSION", "BUCKET_UPLOAD_TYPE", "upload_widget_key",
             "AUTOSTAT_AUTOMATIC_UPLOADS_VERSION", "BROWSER_DOWNLOADS_ONLY_VERSION",
             "AUTOSTAT_VISIBLE_SETTINGS_VERSION",
         ), ("autostat", "autostat_downloads", "b2_autostat", "automation", "folder_output", "export_config", "upload_state")),
