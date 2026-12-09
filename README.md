@@ -146,7 +146,7 @@ Preparing these logs does not send emails or Viber messages. Source files are ne
 
 ### B2 & B4 uploads in AUTOSTAT
 
-Select **Upload type → B2 & B4** and upload the generated CARDS and BEL files from either or both buckets together. **Download AUTOSTAT_B2_B4.xlsx** gives you one workbook with Email, SMS, and Viber sheets. Each sheet combines the eligible rows from both buckets. Individual channel files and the ZIP are under **More downloads**. Choose CSV in the sidebar when required for system upload.
+Select **Upload type → B2 & B4** and upload the generated CARDS and BEL files from either or both buckets together. Download the **Email** and **Viber** templates separately. Each file combines the eligible rows from both buckets in its channel’s layout. **More downloads** contains the SMS template, the combined Excel workbook, and the ZIP. Choose CSV in the sidebar when required for system upload.
 
 B2 & B4 maps source **`primary_key`** to Email **`Account No.`** and SMS/Viber **`Account number`**, even when `cardnumber` is also present. GEO and RECO use Financing/Card No. instead. This mapping applies to previews, CSVs, Excel files, ZIPs, and account deduplication uses the same identifier. Blank primary keys are excluded without substituting another identifier. Header matching ignores case, spaces and punctuation. When a source has no `primary_key` header, the existing account-column detection and manual selection remain available for account-only files and the supplied activity layouts.
 

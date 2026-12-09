@@ -132,9 +132,24 @@ class WorkflowPageTests(unittest.TestCase):
             for file in result["bundle"].files[1:]:
                 self.assertEqual([row["Account number"] for row in csv_rows(file)], ["000000000000000003", "000000000000000001"])
                 self.assertEqual([row["Mobile Number"] for row in csv_rows(file)], ["9181234567", "9171234567"])
-            combined = download.call_args_list[0]
+            main_downloads = download.call_args_list[:2]
+            self.assertEqual([call.args[2] for call in main_downloads],
+                             ["AUTOSTAT_B2_B4_Email.xlsx", "AUTOSTAT_B2_B4_Viber.xlsx"])
+            self.assertTrue(all(call.kwargs["type"] == "primary" for call in main_downloads))
+            for call, headers, column in zip(main_downloads, (
+                ("Name", "Account No.", "STATUS CODE", "REMARKS", "REMARKS BY", "REMARKS DATE", "Email", "Collector"),
+                ("Account number", "Name", "STATUS CODE", "REMARKS", "REMARKS BY", "REMARKS DATE", "Mobile Number"),
+            ), ("B", "A"), strict=True):
+                template = load_workbook(BytesIO(call.args[1]()))
+                try:
+                    self.assertEqual(len(template.sheetnames), 1)
+                    self.assertEqual(tuple(cell.value for cell in template.active[1]), headers)
+                    self.assertTrue({"000000000000000001", "000000000000000003"} <=
+                                    {cell.value for cell in template.active[column][1:]})
+                finally:
+                    template.close()
+            combined = next(call for call in download.call_args_list if call.kwargs["key"] == prefix + "excel")
             self.assertEqual(combined.args[2], "AUTOSTAT_B2_B4.xlsx")
-            self.assertEqual(combined.kwargs["type"], "primary")
             self.assertFalse(next(panel for panel in app.expander if panel.label == "More downloads").proto.expanded)
             exported = load_workbook(BytesIO(combined.args[1]()))
             try:
@@ -151,6 +166,7 @@ class WorkflowPageTests(unittest.TestCase):
             for excel in (True, False):
                 if not excel:
                     app.selectbox(key=prefix + "output_format").select("CSV (.csv)").run(timeout=20)
+                current_bundle = app.session_state[prefix + "result"]["bundle"]
                 calls = {call.kwargs.get("key"): call for call in download.call_args_list}
                 zip_call = calls[prefix + "zip"]
                 self.assertTrue(zip_call.args[2].endswith("_Excel.zip" if excel else "_CSV.zip"))
@@ -170,7 +186,7 @@ class WorkflowPageTests(unittest.TestCase):
                         else:
                             self.assertEqual(archive.read(name), single.args[1]())
                             rows = list(csv.DictReader(StringIO(archive.read(name).decode('cp1252'))))
-                            original = csv_rows(result['bundle'].files[index])
+                            original = csv_rows(current_bundle.files[index])
                             for row, source in zip(rows, original, strict=True):
                                 for header, value in source.items():
                                     expected = '\t' + value if value and header in ('Account No.', 'Account number', 'Mobile Number') else value

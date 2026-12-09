@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from contextlib import nullcontext
 from functools import partial
 from pathlib import Path
 
@@ -25,16 +24,14 @@ def render_autostat_downloads(
     channel_keys: tuple[str, ...] | None = None,
     protect_csv_identifiers: bool = False,
 ) -> None:
-    """Offer channel files and a ZIP, with a primary combined workbook in compact mode."""
+    """Offer individual channel templates, with extra downloads grouped in compact mode."""
     channels = [Path(file.filename).stem.rsplit("_", 1)[-1] for file in bundle.files]
 
     def combined():
         st.download_button(
-            f"Download {workbook_name}.xlsx" if compact else
             f"Download {workbook_name}.xlsx ({' + '.join(channels)} sheets)",
             partial(build_autostat_excel, bundle), f"{workbook_name}.xlsx",
-            mime=XLSX_MIME, on_click="ignore", key=f"{state_prefix}excel",
-            type="primary" if compact else "secondary",
+            mime=XLSX_MIME, on_click="ignore", key=f"{state_prefix}excel", type="secondary",
         )
 
     def archive():
@@ -50,12 +47,13 @@ def render_autostat_downloads(
             key=f"{state_prefix}zip",
         )
 
-    if compact:
-        combined()
-    with st.expander("More downloads") if compact else nullcontext():
-        columns = [None] * len(bundle.files) if compact else st.columns(len(bundle.files))
-        for index, (column, channel, file) in enumerate(zip(columns, channels, bundle.files)):
-            with st.container() if compact else column:
+    def individual(indexes: list[int], *, primary: bool):
+        if not indexes:
+            return
+        for column, index in zip(st.columns(len(indexes)), indexes):
+            channel = channels[index]
+            file = bundle.files[index]
+            with column:
                 if show_counts:
                     st.caption(f"{channel}: {file.count:,} valid accounts")
                 filename = Path(file.filename).with_suffix(".xlsx").name if excel_output else file.filename
@@ -66,8 +64,19 @@ def render_autostat_downloads(
                     f"Download {filename}", data,
                     filename, mime=XLSX_MIME if excel_output else "text/csv", on_click="ignore",
                     key=channel_keys[index] if channel_keys else f"{state_prefix}download_{index}",
-                    type="secondary" if compact else "primary",
+                    type="primary" if primary else "secondary",
                 )
-        archive()
+
+    indexes = list(range(len(channels)))
     if not compact:
+        individual(indexes, primary=True)
+        archive()
+        combined()
+        return
+
+    templates = [index for index in indexes if channels[index] in ("Email", "Viber")]
+    individual(templates, primary=True)
+    with st.expander("More downloads"):
+        individual([index for index in indexes if index not in templates], primary=False)
+        archive()
         combined()
