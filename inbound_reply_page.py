@@ -15,7 +15,7 @@ from inbound_reply import (
     INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
     build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
-    match_client_touches, match_viber_sources, normalized_phone, people_rows, read_reply_source,
+    match_client_touches, match_viber_sources, normalized_name, normalized_phone, people_rows, read_reply_source,
 )
 from inbound_email import (
     EMAIL_REPLY_VERSION, EmailReplyReport, EmailSource, build_email_unreplied_workbook,
@@ -33,9 +33,9 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 36
+INBOUND_REPLY_PAGE_VERSION = 37
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
-VIBER_MATCHING_PAGE_VERSION = 4
+VIBER_MATCHING_PAGE_VERSION = 5
 EMAIL_MATCHING_PAGE_VERSION = 1
 GROUPED_SUMMARY_OUTPUT_VERSION = 1
 VISIBLE_WORKSPACE_SECTIONS_VERSION = 1
@@ -134,7 +134,8 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
         st.session_state.pop("inbound_reply_viber_result", None)
         return None
     agent_files, customer_files = upload_contents(agent_uploads), upload_contents(customer_uploads)
-    signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION,
+    signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, VIBER_MATCHING_PAGE_VERSION,
+                 VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION,
                  VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE, PHONE_CAMPAIGN_LOOKUP_VERSION,
                  upload_signature(agent_files), upload_signature(customer_files),
                  lookup.signature if lookup is not None else None)
@@ -142,12 +143,10 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_viber_result", None)
         try:
-            customers = read_phone_customers(customer_files)
-            agents = merge_phone_sources([read_reply_source(name, data, require_campaign=False) for name, data in agent_files])
+            agents, customers = read_viber_uploads(agent_files, customer_files)
             if lookup is not None:
                 customers = apply_phone_campaign_lookup(customers, lookup)
                 agents = apply_phone_campaign_lookup(agents, lookup)
-            # The user's corrected file roles determine status; Message Type is source data.
             report = match_viber_sources(customers, agents,
                                          agent_replied_source=VIBER_AGENT_REPLIED_SOURCE, match_mode=VIBER_MATCH_MODE)
             cached = {"signature": signature, "report": report}
@@ -297,6 +296,29 @@ def merge_phone_sources(sources: list[ReplySource]) -> ReplySource:
     )
 
 
+def read_viber_uploads(agent_files, customer_files) -> tuple[ReplySource, ReplySource]:
+    """Use message direction in Viber exports and upload slots in custom reply lists."""
+    agents, customers = [], []
+    for files, slot in ((customer_files, customers), (agent_files, agents)):
+        for name, data in files:
+            source = read_reply_source(name, data, require_campaign=False)
+            headers = {normalized_name(header).replace(" ", "") for header in source.headers}
+            if "messagetype" not in headers or not headers.intersection({"messagecontent", "replycontent"}):
+                slot.append(source)
+                continue
+
+            by_type = {"agent reply": [], "inbound reply": []}
+            for row in source.records:
+                message_type = normalized_name(row.message_type)
+                if message_type in by_type:
+                    by_type[message_type].append(row)
+            for destination, records in ((agents, by_type["agent reply"]), (customers, by_type["inbound reply"])):
+                if records or destination is slot:
+                    destination.append(replace(source, records=tuple(records),
+                                               excluded_rows=source.excluded_rows if destination is slot else 0))
+    return merge_phone_sources(agents), merge_phone_sources(customers)
+
+
 def read_phone_customers(files, *, sms=False, has_agent_touches=False) -> ReplySource:
     sources = [read_reply_source(name, data, require_campaign=False) for name, data in files]
     if sms:
@@ -365,7 +387,7 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
     if not sources:
         st.session_state.pop("inbound_reply_campaign_labels", None)
         return (), unmatched
-    signature = (PL_RECOVERY_LOOKUP_VERSION, VIBER_REPLY_VERSION, EMAIL_CAMPAIGN_LOOKUP_VERSION,
+    signature = (PL_RECOVERY_LOOKUP_VERSION, VIBER_REPLY_VERSION, VIBER_MATCHING_PAGE_VERSION, EMAIL_CAMPAIGN_LOOKUP_VERSION,
                  SMS_CLIENT_TOUCH_VERSION, PHONE_CAMPAIGN_LOOKUP_VERSION,
                  email_lookup.signature if email_lookup is not None else None,
                  tuple((channel, upload_signature(files)) for channel, files in sources))
@@ -375,7 +397,10 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
         pending_unmatched = {}
         for channel, files in sources:
             try:
-                source = read_phone_customers(files, sms=channel == "SMS")
+                if channel == "VIBER":
+                    _, source = read_viber_uploads((), files)
+                else:
+                    source = read_phone_customers(files, sms=True)
                 if email_lookup is not None:
                     source = apply_phone_campaign_lookup(source, email_lookup)
                 labels.extend(record.campaign for record in source.records
@@ -515,7 +540,7 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
 def render_viber_details(report: ViberReplyReport, report_date: date | None = None) -> None:
     totals = report.totals
     for column, label, value in zip(st.columns(4),
-                                    ("Customer Viber replies", "Replied by agents", "Awaiting agent reply", "Found in both upload groups"),
+                                    ("Customer Viber replies", "Replied by agents", "Awaiting agent reply", "Found in both reply sources"),
                                     (totals.unique_people, totals.agent_replied, totals.awaiting_reply, totals.matched_both_files)):
         column.metric(label, f"{value:,}")
     st.caption(
@@ -559,6 +584,7 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
             f"{totals.unique_people:,} unique customer phone numbers."
         )
         st.caption(
+            "Viber exports use Message Type to identify Agent Reply and Inbound Reply rows. "
             "Matching uses phone numbers, normalizing spaces, punctuation and Philippine +63/0 formats. "
             "Names are shown for reference. Rows without a usable phone number are excluded and counted. "
             f"An agent reply on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} days counts "

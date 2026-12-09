@@ -334,6 +334,54 @@ class AllChannelsPageTests(unittest.TestCase):
                 finally:
                     book.close()
 
+    def test_viber_export_message_types_identify_replies_across_upload_slots(self):
+        from streamlit.testing.v1 import AppTest
+
+        uploads = {
+            "inbound_reply_viber_1_upload": Upload("message-logs.csv", csv_bytes(
+                ("ID", "Timestamp", "Client Name", "Phone", "Bank Campaign", "Message Type", "Message Content"), [
+                    ("001", "08/12/2026", "Pending", "09181234567", "A", "Blast", "Campaign message"),
+                    ("002", "08/12/2026", "Inbound in logs", "09191234567", "A", "Inbound Reply", "Customer message"),
+                ])),
+            "inbound_reply_viber_2_upload": [
+                Upload("campaign-replies.csv", csv_bytes(
+                    ("Message ID", "Timestamp", "Contact Name", "Phone", "Bank Campaign", "Message Type", "Reply Content"), [
+                        ("003", "08/12/2026", "Replied", "09171234567", "A", "Inbound Reply", "Customer message"),
+                        ("004", "08/12/2026", "Pending", "09181234567", "A", "Inbound Reply", "Customer message"),
+                    ])),
+                Upload("additional-logs.xlsx", workbook_bytes([("Logs", [
+                    ("ID", "Timestamp", "Client Name", "Phone", "Bank Campaign", "Message Type", "Message Content"),
+                    ("005", "09/12/2026", "Replied", "+63 917 123 4567", "A", "Agent Reply", "Agent response"),
+                    ("006", "09/12/2026", "Agent only", "09201234567", "A", "Agent Reply", "Agent response"),
+                ])])),
+            ],
+        }
+        with patch("branding.render_bank_branding"), \
+                patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
+                patch("streamlit.file_uploader", side_effect=lambda label, **kw: uploads.get(kw["key"])), \
+                patch("streamlit.download_button") as downloads:
+            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual([metric.value for metric in app.metric], ["3", "1", "2", "1"])
+            for key, sheet, status in (
+                ("inbound_reply_summary_download", "Viber Unreplied", "Source: Message Type"),
+                ("inbound_reply_viber_unreplied_download", "Unreplied Details", "Message Type"),
+            ):
+                download = next(call.kwargs["data"] for call in downloads.call_args_list if call.kwargs.get("key") == key)
+                book = load_workbook(BytesIO(download()), data_only=True)
+                try:
+                    details = book[sheet]
+                    rows = details.iter_rows(min_row=3 if sheet == "Viber Unreplied" else 1, values_only=True)
+                    headers = next(rows)
+                    phone_index = headers.index("Phone" if sheet == "Viber Unreplied" else "Matched Phone")
+                    type_index = headers.index(status)
+                    self.assertEqual([(row[phone_index], row[type_index]) for row in rows], [
+                        ("09181234567", "Inbound Reply"), ("09191234567", "Inbound Reply"),
+                    ])
+                finally:
+                    book.close()
+
     def test_geo_and_reco_overall_supply_active_tickets_in_excel_summary(self):
         from streamlit.testing.v1 import AppTest
 
