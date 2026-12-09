@@ -13,7 +13,7 @@ from time import sleep
 if "_REFRESH_LOCK" not in globals():
     _REFRESH_LOCK = RLock()
 STARTUP_RECOVERY_VERSION = 1
-STARTUP_INTERFACE_VERSION = 8
+STARTUP_INTERFACE_VERSION = 9
 _MAX_REFRESH_ATTEMPTS = 3
 
 
@@ -78,7 +78,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
     exception and dataclass identities stable.
     """
     modules = (
-        ("upload_state", ("CLEAR_UPLOADS_VERSION", "WORKSPACE_ACTIONS_VERSION", "B4_UPLOADS_VERSION", "B4_AUTOSTAT_UPLOADS_VERSION", "CAMPAIGN_FORMAT_SETTINGS_VERSION", "EXCEL_SAFE_CSV_SETTINGS_VERSION", "SBC_INSURANCE_UPLOADS_VERSION", "SBC_INSURANCE_MASTERLIST_UPLOADS_VERSION", "SBC_INSURANCE_AUTOMATIC_STATUS_SETTINGS_VERSION", "INBOUND_REPLY_UPLOADS_VERSION", "VIBER_REPLY_UPLOADS_VERSION", "EMAIL_REPLY_UPLOADS_VERSION", "INBOUND_MANUAL_TOTALS_VERSION", "SMS_REPLY_UPLOADS_VERSION", "SOURCE_CAMPAIGN_UPLOADS_VERSION", "EMAIL_CAMPAIGN_LOOKUP_UPLOADS_VERSION", "INBOUND_LOOKUP_FALLBACK_CACHE_KEY", "INBOUND_TOTALS_UPLOAD_KEY", "ENCRYPTED_SOURCE_UPLOADS_VERSION", "NEW_ENDO_OUTPUT_UPLOADS_VERSION", "upload_widget_key", "clear_all_files", "render_clear_all_files"), ()),
+        ("upload_state", ("CLEAR_UPLOADS_VERSION", "WORKSPACE_ACTIONS_VERSION", "B4_UPLOADS_VERSION", "B4_AUTOSTAT_UPLOADS_VERSION", "CAMPAIGN_FORMAT_SETTINGS_VERSION", "EXCEL_SAFE_CSV_SETTINGS_VERSION", "SBC_INSURANCE_UPLOADS_VERSION", "SBC_INSURANCE_MASTERLIST_UPLOADS_VERSION", "SBC_INSURANCE_AUTOMATIC_STATUS_SETTINGS_VERSION", "INBOUND_REPLY_UPLOADS_VERSION", "VIBER_REPLY_UPLOADS_VERSION", "EMAIL_REPLY_UPLOADS_VERSION", "INBOUND_MANUAL_TOTALS_VERSION", "SMS_REPLY_UPLOADS_VERSION", "SOURCE_CAMPAIGN_UPLOADS_VERSION", "EMAIL_CAMPAIGN_LOOKUP_UPLOADS_VERSION", "INBOUND_LOOKUP_FALLBACK_CACHE_KEY", "INBOUND_TOTALS_UPLOAD_KEY", "ENCRYPTED_SOURCE_UPLOADS_VERSION", "NEW_ENDO_OUTPUT_UPLOADS_VERSION", "GEO_RECO_WORKBOOKS_KEY", "upload_widget_key", "clear_all_files", "render_clear_all_files"), ()),
         ("branding", (
             "render_bank_branding", "BANK_ICON", "CHRISTMAS_THEME_VERSION", "SNOWFALL_VERSION", "CHRISTMAS_SPIDERMAN_VERSION",
             "render_clear_all_files", "workspace_page",
@@ -106,7 +106,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
             "PRODUCT_NORMALIZATION_VERSION", "normalize_product",
             "create_default_csv_template",
             "DERIVED_TEMPLATE_HEADERS", "geo_doclass",
-            "ASSIGNMENT_TEMPLATE_HEADERS",
+            "ASSIGNMENT_TEMPLATE_HEADERS", "PTP_DATE_HEADER",
             "campaign_output_headers", "template_column_positions",
             "SheetInfo.available_fields", "inspect_source_sheet",
             "SheetInfo.headers", "source_column_positions", "preview_source_rows",
@@ -205,6 +205,10 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
         ("sbc_insurance_page", ("SBC_INSURANCE_PAGE_VERSION", "render_sbc_insurance"), ("sbc_insurance", "automation", "exports", "upload_state")),
         ("blast_schedule", ("MIN_PLANNED_CHANNELS", "BlastDay", "build_schedule", "load_overrides", "save_override"), ()),
         ("inbound_reply", ("VIBER_REPLY_VERSION", "VIBER_REPLY_WINDOW_DAYS", "SMS_CLIENT_TOUCH_VERSION", "CUSTOMER_REPLY_POPULATION_VERSION", "CAMPAIGN_COLUMN_ALIASES_VERSION", "INBOUND_CSV_DELIMITER_VERSION", "SBF_CAMPAIGN_EXCLUSION_VERSION", "VIBER_CAMPAIGN_REPLIED_VERSION", "VIBER_AGENT_REPLIED_SOURCE", "VIBER_PHONE_MATCHING_VERSION", "VIBER_MATCH_MODE", "VIBER_UNREPLIED_WORKBOOK_VERSION", "match_viber_sources", "read_reply_source", "combine_reply_rows", "reply_day", "build_unreplied_workbook", "build_reply_workbook", "normalized_campaign", "inbound_campaign_label", "ReplySource.unmatched_records", "ReplyRecord.lookup_phones", "ReplyRecord.placement_phone", "PL_RECOVERY_CAMPAIGN", "SBLEGAL_CAMPAIGN", "R3_CAMPAIGN", "append_report_detail_rows", "fit_report_text", "INBOUND_MESSAGE_COLUMN_WIDTH", "EXCEL_MAX_ROW_HEIGHT"), ()),
+        ("reco_ptp", ("placement_database_sheets", "prepare_ptp_outputs", "PTP_FOLLOW_UP", "MISSING_PTP_DATE",
+                      "PTP_DESTINATIONS", "UNASSIGNED_DESTINATION", "AFTER_PTP_WEEK", "ptp_week_end"),
+         ("automation", "autostat", "exports", "email_validation", "phone_validation", "folder_output", "inbound_reply")),
+        ("pages.RECO_PTP", ("render_reco_ptp",), ("automation", "branding", "exports", "reco_ptp", "upload_state")),
         ("inbound_email", ("EMAIL_REPLY_VERSION", "EMAIL_CAMPAIGN_LOOKUP_VERSION", "read_email_source", "match_email_sources", "merge_email_sources", "build_email_unreplied_workbook", "EmailSource.unmatched_records", "EmailSource.workbook_placements", "EmailSource.sbf_rows_excluded"), ("email_validation", "inbound_reply")),
         ("inbound_campaign_lookup", ("EMAIL_CAMPAIGN_LOOKUP_VERSION", "PHONE_CAMPAIGN_LOOKUP_VERSION", "BUCKET_CAMPAIGN_LOOKUP_VERSION", "B4_PRIMARY_EMAIL_LOOKUP_VERSION", "LOOKUP_CAMPAIGN_LABELS_VERSION", "REGULAR_LEVEL_GROUPING_VERSION", "PL_RECOVERY_PRODUCT_LOOKUP_VERSION", "EmailCampaignLookup.with_fallback", "EmailCampaignLookup.area_phones", "EmailCampaignLookup.active_ticket_counts", "read_email_campaign_source", "build_email_campaign_lookup", "apply_email_campaign_lookup", "apply_phone_campaign_lookup", "read_saved_campaign_lookup_files", "save_campaign_lookup_files"), ("inbound_email", "inbound_reply")),
         ("inbound_summary", ("INBOUND_SUMMARY_VERSION", "BLAST_PERCENTAGE_FORMULAS_VERSION", "OVERALL_BLAST_COVERAGE_VERSION", "overall_blast_row", "overall_blast_formula", "CUSTOMER_EMAIL_REPLY_LABELS_VERSION", "ALL_CHANNEL_REPLY_LABELS_VERSION", "CHANNEL_UNREPLIED_SHEETS_VERSION", "SOURCE_CAMPAIGN_LABELS_VERSION", "read_summary_totals", "summary_rows", "build_summary_workbook", "build_client_accounts_workbook", "build_unmatched_workbook", "fit_report_text", "percentage_formula"), ("inbound_reply", "inbound_email")),

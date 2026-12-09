@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
+from datetime import date, datetime, timedelta
 from io import BytesIO
 import re
 from typing import Any
@@ -13,11 +14,14 @@ from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.table import TableColumn
 
 from automation import (
-    AutomationError, _identifier, _is_blank, _load, create_default_csv_template, normalize_header, source_column_positions,
+    DEFAULT_TEMPLATE_HEADERS, PTP_DATE_HEADER, AutomationError, _csv_header, _identifier, _is_blank, _load,
+    create_default_csv_template, normalize_header, normalize_product, source_column_positions,
 )
 from autostat import _account_precision_risk, account_number_text
 from email_validation import validated_email
-from exports import ExportFile, build_sheet_exports, export_filename, source_account_counts, validate_source_exports
+from exports import ExportFile, _level, build_sheet_exports, export_filename, source_account_counts, validate_source_exports
+from folder_output import MANILA_TIMEZONE
+from inbound_reply import reply_day
 from phone_validation import first_valid_phone
 
 
@@ -26,6 +30,14 @@ LOOKUP_STATUSES = (
     "Matched", "Not found", "Multiple placements", "Conflicting identifiers", "No usable identifier", "Missing placement",
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
+PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
+PTP_FOLLOW_UP = "FFUP"
+MISSING_PTP_DATE = "Missing or invalid PTP Date"
+UNASSIGNED_DESTINATION = "No designated output"
+AFTER_PTP_WEEK = "PTP Date after this week"
+PTP_DESTINATIONS = ("R3", "MINDANAO", "BEL", "Level 1", "Level 6", "Loans")
+AREA_DESTINATIONS = {"r3": "R3", "region3": "R3", "mindanao": "MINDANAO"}
+LEVEL_DESTINATIONS = {**{f"level{number}": "Level 1" for number in range(1, 6)}, "level6": "Level 6"}
 
 
 @dataclass(frozen=True, order=True)
@@ -51,12 +63,50 @@ class PTPResult:
     placement_workbook: bytes
 
 
+def ptp_week_end(today: date) -> date:
+    """Return the inclusive Sunday cutoff for the current Manila week."""
+    return today + timedelta(days=6 - today.weekday())
+
+
 def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None:
     for number, row in enumerate(sheet.iter_rows(max_row=50, values_only=True), 1):
         columns = source_column_positions(row)
-        if IDENTIFIER_FIELDS.intersection(columns) and (not database or "level" in columns):
-            return number, columns if database else {field: columns[field] for field in IDENTIFIER_FIELDS if field in columns}
+        if not IDENTIFIER_FIELDS.intersection(columns):
+            continue
+        if database:
+            if {"AREA", "level", "product"}.intersection(columns):
+                return number, columns
+        else:
+            return number, {field: position for field, position in columns.items()
+                            if field in IDENTIFIER_FIELDS or field == "product"}
     return None
+
+
+def _placement_sheets(workbook):
+    overall = [sheet for sheet in workbook.worksheets if normalize_header(sheet.title) == "overall"]
+    for sheets in (overall, [sheet for sheet in workbook.worksheets if sheet not in overall]):
+        eligible = [(sheet, *header) for sheet in sheets if (header := _find_columns(sheet, database=True))]
+        if eligible:
+            return eligible
+    return []
+
+
+def placement_database_sheets(data: bytes) -> dict[str, tuple[str, ...]]:
+    """Identify usable GEO and RECO lookup worksheets in a shared upload."""
+    workbook = _load(data, data_only=True)
+    try:
+        groups: dict[str, list[str]] = defaultdict(list)
+        for sheet, header_row, columns in _placement_sheets(workbook):
+            area_column = columns.get("AREA")
+            geo = area_column is not None and any(
+                not _is_blank(area) for (area,) in sheet.iter_rows(
+                    min_row=header_row + 1, min_col=area_column + 1, max_col=area_column + 1, values_only=True,
+                )
+            )
+            groups["GEO" if geo else "RECO"].append(sheet.title)
+        return {label: tuple(sheets) for label, sheets in groups.items()}
+    finally:
+        workbook.close()
 
 
 def _identifier_text(cell) -> str:
@@ -69,7 +119,7 @@ def _identifier_text(cell) -> str:
 
 
 def _source_identifiers(row, columns: dict[str, int]) -> dict[str, str]:
-    return {field: _identifier_text(row[column]) for field, column in columns.items()}
+    return {field: _identifier_text(row[columns[field]]) for field in IDENTIFIER_FIELDS if field in columns}
 
 
 def _placement_text(row, columns: dict[str, int], field: str) -> str:
@@ -79,44 +129,40 @@ def _placement_text(row, columns: dict[str, int], field: str) -> str:
     return str(cell.value).strip() if cell.value is not None and cell.data_type != "e" else ""
 
 
-def _database_accounts(data: bytes, label: str):
+def _database_accounts(data: bytes, label: str, sheet_names: tuple[str, ...] | None = None):
     try:
         workbook = _load(data, data_only=True)
     except AutomationError as error:
         raise AutomationError(f"{label} database: {error}") from error
     try:
         order = 0
-        overall = [sheet for sheet in workbook.worksheets if normalize_header(sheet.title) == "overall"]
-        other_sheets = [sheet for sheet in workbook.worksheets if sheet not in overall]
-        for sheets in (overall, other_sheets):
-            found_headers = False
-            for sheet in sheets:
-                header = _find_columns(sheet, database=True)
-                if header is None:
-                    continue
-                found_headers = True
-                header_row, columns = header
-                id_columns = {field: columns[field] for field in IDENTIFIER_FIELDS if field in columns}
-                for row in sheet.iter_rows(min_row=header_row + 1, max_col=max(columns.values()) + 1):
-                    identifiers = _source_identifiers(row, id_columns)
-                    account = identifiers.get("primary_key", "").casefold()
-                    card = identifiers.get("cardnumber", "").casefold()
-                    if account or card:
-                        fields = {
-                            field: row[column].value for field, column in columns.items() if row[column].data_type != "e"
-                        }
-                        fields.update(identifiers)
-                        if "indexoneuid" in columns:
-                            fields["indexoneuid"] = _identifier_text(row[columns["indexoneuid"]])
-                        yield DatabaseAccount(account, card, Placement(
-                            label, _placement_text(row, columns, "level"), _placement_text(row, columns, "AREA"),
-                        ), order, fields)
-                        order += 1
-            if found_headers:
-                return
+        eligible = [
+            (sheet, header_row, columns)
+            for sheet, header_row, columns in _placement_sheets(workbook)
+            if sheet_names is None or sheet.title in sheet_names
+        ]
+        if not eligible:
+            raise AutomationError(
+                f"{label} database needs an account or card number column and an Area, Placement, Level, or Product column."
+            )
+        for sheet, header_row, columns in eligible:
+            for row in sheet.iter_rows(min_row=header_row + 1, max_col=max(columns.values()) + 1):
+                identifiers = _source_identifiers(row, columns)
+                account = identifiers.get("primary_key", "").casefold()
+                card = identifiers.get("cardnumber", "").casefold()
+                if account or card:
+                    fields = {
+                        field: row[column].value for field, column in columns.items() if row[column].data_type != "e"
+                    }
+                    fields.update(identifiers)
+                    if "indexoneuid" in columns:
+                        fields["indexoneuid"] = _identifier_text(row[columns["indexoneuid"]])
+                    yield DatabaseAccount(account, card, Placement(
+                        label, _placement_text(row, columns, "level"), _placement_text(row, columns, "AREA"),
+                    ), order, fields)
+                    order += 1
     finally:
         workbook.close()
-    raise AutomationError(f"{label} database needs an account or card number column and a Placement or LEVEL column.")
 
 
 def _lookup(account: str, card: str, by_account, by_card) -> tuple[list[DatabaseAccount], str]:
@@ -138,14 +184,35 @@ def _lookup(account: str, card: str, by_account, by_card) -> tuple[list[Database
     records = exact or compatible
     if len({record.account for record in records if record.account}) > 1 or len({record.card for record in records if record.card}) > 1:
         return [], "Conflicting identifiers"
-    with_level = sorted((record for record in records if record.placement.level), key=lambda record: record.order)
-    if not with_level:
+    with_placement = sorted((
+        record for record in records
+        if record.placement.level or record.placement.area or not _is_blank(record.fields.get("product"))
+    ), key=lambda record: record.order)
+    if not with_placement:
         return sorted(records, key=lambda record: record.order), "Missing placement"
-    return with_level, "Matched" if len({record.placement for record in with_level}) == 1 else "Multiple placements"
+    return with_placement, "Matched" if len({record.placement for record in with_placement}) == 1 else "Multiple placements"
 
 
-def _campaign_record(matches: list[DatabaseAccount], source_ids: dict[str, str]) -> dict[str, Any]:
+def _output_destination(placement: Placement, product: Any) -> str | None:
+    area = normalize_header(placement.area)
+    if area:
+        return AREA_DESTINATIONS.get(area)
+    product_key = normalize_header(normalize_product(product))
+    if product_key == "bel":
+        return "BEL"
+    if product_key and product_key != "cards":
+        return "Loans"
+    return LEVEL_DESTINATIONS.get(_level(placement.level))
+
+
+def _matched_product(match: DatabaseAccount, source_product: Any) -> Any:
+    product = match.fields.get("product")
+    return source_product if _is_blank(product) else product
+
+
+def _campaign_record(matches: list[DatabaseAccount], source_ids: dict[str, str], source_product: Any) -> dict[str, Any]:
     record = dict(matches[0].fields)
+    record["product"] = _matched_product(matches[0], source_product)
     for field in IDENTIFIER_FIELDS:
         record[field] = source_ids.get(field) or next((match.fields[field] for match in matches if match.fields.get(field)), None)
     for field, validate in (("email", validated_email), ("phone", first_valid_phone)):
@@ -179,11 +246,19 @@ def _extend_table(sheet, header_row: int, account_column: int, old_width: int, o
     return None
 
 
-def _write_sheet(sheet, saved_values, by_account, by_card) -> tuple[dict[str, str | int], list[dict[str, Any]]]:
+def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, include_ptp_date: bool) -> tuple[
+    dict[str, str | int], dict[tuple[str, str], list[dict[str, Any]]],
+]:
     header = _find_columns(sheet, database=False)
     if header is None:
         raise AutomationError(f'The selected sheet "{sheet.title}" needs an account or card number column.')
     header_row, columns = header
+    promise_columns = [
+        cell.column - 1 for cell in sheet[header_row] if normalize_header(cell.value) in PTP_DATE_HEADERS
+    ] if include_ptp_date else []
+    if len(promise_columns) > 1:
+        raise AutomationError(f'The selected sheet "{sheet.title}" has more than one PTP date column.')
+    promise_column = promise_columns[0] if promise_columns else None
     row_count = sheet.max_row
     column_count = sheet.max_column
     existing = {cell.value: cell.column for cell in sheet[header_row] if cell.value in LOOKUP_HEADERS}
@@ -197,21 +272,51 @@ def _write_sheet(sheet, saved_values, by_account, by_card) -> tuple[dict[str, st
             sheet.column_dimensions[get_column_letter(column)].width = 23
         output_columns.append(column)
 
-    totals_row = _extend_table(sheet, header_row, min(columns.values()) + 1, column_count, output_columns)
-    counts = Counter(dict.fromkeys(LOOKUP_STATUSES, 0))
-    records = []
+    first_identifier = min(columns[field] for field in IDENTIFIER_FIELDS if field in columns)
+    totals_row = _extend_table(sheet, header_row, first_identifier + 1, column_count, output_columns)
+    counts = Counter(dict.fromkeys((*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK), 0))
+    week_end = ptp_week_end(today)
+    groups: dict[tuple[str, str], list[dict[str, Any]]] = {
+        (date_group, destination): [] for date_group in ("", "BP", PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
+    }
     source_rows = sheet.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=column_count)
-    id_rows = saved_values.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=max(columns.values()) + 1)
-    for row_number, (source_row, ids) in enumerate(zip(source_rows, id_rows), header_row + 1):
+    last_saved_column = max(max(columns.values()), promise_column or 0) + 1
+    saved_rows = saved_values.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=last_saved_column)
+    for row_number, (source_row, saved_row) in enumerate(zip(source_rows, saved_rows), header_row + 1):
         if row_number == totals_row or all(_is_blank(cell.value) for cell in source_row if cell.column not in output_columns):
             continue
-        source_ids = _source_identifiers(ids, columns)
+        source_ids = _source_identifiers(saved_row, columns)
         account = source_ids.get("primary_key", "").casefold()
         card = source_ids.get("cardnumber", "").casefold()
         matches, status = _lookup(account, card, by_account, by_card)
+        product_cell = saved_row[columns["product"]] if "product" in columns else None
+        source_product = product_cell.value if product_cell is not None and product_cell.data_type != "e" else None
+        destination = None
+        if status == "Matched":
+            destinations = {_output_destination(match.placement, _matched_product(match, source_product)) for match in matches}
+            if len(destinations) == 1:
+                destination = destinations.pop()
+            else:
+                status = "Multiple placements"
         counts[status] += 1
         if status == "Matched":
-            records.append(_campaign_record(matches, source_ids))
+            promise_date = reply_day(saved_row[promise_column].value, day_first=True) if promise_column is not None else None
+            if promise_date is None and include_ptp_date:
+                counts[MISSING_PTP_DATE] += 1
+                status = MISSING_PTP_DATE
+            elif destination is None:
+                counts[UNASSIGNED_DESTINATION] += 1
+                status = UNASSIGNED_DESTINATION
+            elif promise_date is not None and promise_date > week_end:
+                counts[AFTER_PTP_WEEK] += 1
+                status = AFTER_PTP_WEEK
+            else:
+                record = _campaign_record(matches, source_ids, source_product)
+                date_group = ""
+                if promise_date is not None:
+                    record[PTP_DATE_HEADER] = promise_date
+                    date_group = "BP" if today < promise_date else PTP_FOLLOW_UP
+                groups[date_group, destination].append(record)
         placements = sorted({match.placement for match in matches})
         levels = [match.level for match in placements] if len(placements) == 1 else [
             f"{match.database}: {match.level}" for match in placements if match.level
@@ -227,17 +332,24 @@ def _write_sheet(sheet, saved_values, by_account, by_card) -> tuple[dict[str, st
             cell.value = value or None
             if value:
                 cell.data_type = "s"
-    return {"Worksheet": sheet.title, **counts}, records
+    return {
+        "Worksheet": sheet.title, **counts,
+        "BP matched": sum(len(groups["BP", destination]) for destination in PTP_DESTINATIONS),
+        f"{PTP_FOLLOW_UP} matched": sum(len(groups[PTP_FOLLOW_UP, destination]) for destination in PTP_DESTINATIONS),
+    }, groups
 
 
 def prepare_ptp_outputs(
     source: bytes, selected_sheets: tuple[str, ...], geo: bytes, reco: bytes,
+    *, database_sheets: dict[str, tuple[str, ...]] | None = None, today: date | None = None,
 ) -> PTPResult:
-    """Build separate campaigns per selected sheet and retain the lookup workbook for review."""
+    """Build campaigns by worksheet, promise date group, and matched destination."""
+    today = today if today is not None else datetime.now(MANILA_TIMEZONE).date()
     by_account: dict[str, set[DatabaseAccount]] = defaultdict(set)
     by_card: dict[str, set[DatabaseAccount]] = defaultdict(set)
     for label, data in (("GEO", geo), ("RECO", reco)):
-        for record in _database_accounts(data, label):
+        sheet_names = database_sheets[label] if database_sheets is not None else None
+        for record in _database_accounts(data, label, sheet_names):
             if record.account:
                 by_account[record.account].add(record)
             if record.card:
@@ -247,25 +359,38 @@ def prepare_ptp_outputs(
     try:
         saved_values = _load(source, data_only=True)
         files, summary, used_names = [], [], set()
-        template = create_default_csv_template()
+        standard_template = create_default_csv_template()
+        promise_template = _csv_header((*DEFAULT_TEMPLATE_HEADERS, PTP_DATE_HEADER))
         try:
             for index, name in enumerate(selected_sheets, 1):
-                counts, records = _write_sheet(workbook[name], saved_values[name], by_account, by_card)
-                clean_name = re.sub(r"[^\w .-]+", "_", name).strip(" .") or "Sheet"
-                base_name = export_filename(f"RECO PTP - {clean_name}", ".csv")
-                if base_name.casefold() in used_names:
-                    base_name = f"{base_name[:-4]} ({index}).csv"
-                used_names.add(base_name.casefold())
-                campaign = build_sheet_exports(
-                    template, records, "", 1, base_name=base_name, label=name, template_extension=".csv", encoding="utf-8-sig",
+                include_ptp_date = normalize_header(name) != "paid"
+                template = promise_template if include_ptp_date else standard_template
+                counts, groups = _write_sheet(
+                    workbook[name], saved_values[name], by_account, by_card, today, include_ptp_date=include_ptp_date,
                 )
-                validate_source_exports(campaign.files, source_account_counts(records), source_sheet=name)
-                channel_counts = {file.channel: file.count for file in campaign.files}
+                clean_name = re.sub(r"[^\w .-]+", "_", name).strip(" .") or "Sheet"
+                channel_counts = Counter()
+                no_contact = 0
+                for (date_group, destination), records in groups.items():
+                    if not records:
+                        continue
+                    output_name = " - ".join(part for part in (clean_name, date_group, destination) if part)
+                    base_name = export_filename(f"RECO PTP - {output_name}", ".csv")
+                    if base_name.casefold() in used_names:
+                        base_name = f"{base_name[:-4]} ({index}).csv"
+                    used_names.add(base_name.casefold())
+                    campaign = build_sheet_exports(
+                        template, records, "", 1, base_name=base_name, label=output_name,
+                        template_extension=".csv", encoding="utf-8-sig",
+                    )
+                    validate_source_exports(campaign.files, source_account_counts(records), source_sheet=name)
+                    channel_counts.update({file.channel: file.count for file in campaign.files})
+                    no_contact += campaign.no_contact_rows_skipped
+                    files.extend(campaign.files)
                 summary.append({
-                    **counts, "Email rows": channel_counts.get("email", 0), "Viber rows": channel_counts.get("viber", 0),
-                    "Matched without a valid contact": campaign.no_contact_rows_skipped,
+                    **counts, "Email rows": channel_counts["email"], "Viber rows": channel_counts["viber"],
+                    "Matched without a valid contact": no_contact,
                 })
-                files.extend(campaign.files)
         finally:
             saved_values.close()
         output = BytesIO()

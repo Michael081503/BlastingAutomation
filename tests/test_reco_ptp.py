@@ -1,0 +1,133 @@
+import csv
+import unittest
+from datetime import date
+from io import BytesIO, StringIO
+from zipfile import ZipFile
+
+from openpyxl import Workbook, load_workbook
+
+from exports import build_csv_zip, build_excel_zip
+from reco_ptp import AFTER_PTP_WEEK, UNASSIGNED_DESTINATION, prepare_ptp_outputs
+
+
+def workbook_bytes(*sheets):
+    workbook = Workbook()
+    workbook.remove(workbook.active)
+    for name, headers, rows in sheets:
+        sheet = workbook.create_sheet(name)
+        sheet.append(headers)
+        for row in rows:
+            sheet.append(row)
+    output = BytesIO()
+    workbook.save(output)
+    workbook.close()
+    return output.getvalue()
+
+
+class PTPCampaignRoutingTests(unittest.TestCase):
+    def test_sunday_cutoff_moves_to_next_sunday_on_monday(self):
+        headers = ("account", "placement", "Area", "email", "phone_1")
+        geo = workbook_bytes(("OVERALL", headers, [("001", "Level 1", "R3", "geo@example.com", "09171234567")]))
+        reco = workbook_bytes(("OVERALL", headers, [("002", "Level 6", None, "reco@example.com", "09181234567")]))
+        promises = [date(2026, 12, day) for day in (13, 14, 20, 21)]
+        source = workbook_bytes(("PTP", ("account", "ptp_date"), [("001", promise) for promise in promises]))
+
+        for today, included in (
+            (date(2026, 12, 9), promises[:1]),
+            (date(2026, 12, 13), promises[:1]),
+            (date(2026, 12, 14), promises[:3]),
+        ):
+            with self.subTest(today=today):
+                result = prepare_ptp_outputs(source, ("PTP",), geo, reco, today=today)
+                for channel in ("email", "viber"):
+                    exported = [
+                        row["PTP Date"] for file in result.files if file.channel == channel for row in file.records
+                    ]
+                    self.assertCountEqual(exported, included)
+                self.assertEqual(result.summary[0][AFTER_PTP_WEEK], len(promises) - len(included))
+                review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
+                try:
+                    headers, *rows = review["PTP"].values
+                    status_index = headers.index("Lookup Status")
+                    self.assertEqual(
+                        [row[status_index] for row in rows],
+                        ["Matched"] * len(included) + [AFTER_PTP_WEEK] * (len(promises) - len(included)),
+                    )
+                finally:
+                    review.close()
+
+    def test_selected_sheets_generate_separate_channel_files_per_date_group_and_destination(self):
+        def database_row(account, placement, product, area=None):
+            return (account, f"Card-{account}", placement, product, area, f"{account}@example.com", "09171234567")
+
+        headers = ("account", "card_no", "placement", "product", "Area", "email", "phone_1")
+        geo = workbook_bytes(("OVERALL", headers, [
+            database_row("001", "Level 6", "BEL", "region 3"),
+            database_row("002", None, "CSL", "Mindanao"),
+            database_row("009", "Level 1", "CARDS", "NCR"),
+        ]))
+        reco = workbook_bytes(("OVERALL", headers, [
+            database_row("003", "Level 6", " bel "),
+            database_row("004", "Level 1", "CARDS"),
+            database_row("005", "Level 5", "MC"),
+            database_row("006", "Recovery (L6 Unsecured)", "CARDS"),
+            database_row("007", None, "SLA"),
+            database_row("008", "Level 6", None),
+            database_row("010", "Level 1", "CARDS"),
+            database_row("010", "Level 1", "BEL"),
+            database_row("011", "Level 7", "CARDS"),
+        ]))
+        today, past, future = date(2026, 12, 9), date(2026, 12, 8), date(2026, 12, 10)
+        promises = [
+            (account, f"Card-{account}", promise_date, fallback_product)
+            for account, promise_date, fallback_product in [
+                ("001", past, "CARDS"), ("002", future, None), ("003", today, "CARDS"),
+                ("004", today, None), ("005", today, None), ("006", future, None), ("007", past, None),
+                ("008", past, "PL"), ("009", today, None), ("010", today, None), ("011", today, None),
+            ]
+        ]
+        source = workbook_bytes(
+            ("NO PAY", ("account", "card_no", "ptp_date", "product"), promises),
+            ("PAID", ("account", "card_no"), [("004", "Card-004")]),
+            ("Unselected", ("account", "card_no"), [("006", "Card-006")]),
+        )
+        result = prepare_ptp_outputs(source, ("NO PAY", "PAID"), geo, reco, today=today)
+        destinations = {
+            "NO PAY - FFUP - BEL": (["003"], today), "NO PAY - FFUP - Level 1": (["004", "005"], today),
+            "NO PAY - FFUP - R3": (["001"], past), "NO PAY - FFUP - Loans": (["007", "008"], past),
+            "NO PAY - BP - MINDANAO": (["002"], future),
+            "NO PAY - BP - Level 6": (["006"], future), "PAID - Level 1": (["004"], None),
+        }
+        expected = {
+            f"RECO PTP - {destination}_{channel}.csv": (accounts, promise_date)
+            for destination, (accounts, promise_date) in destinations.items() for channel in ("Email", "Viber")
+        }
+        self.assertEqual({file.filename for file in result.files}, set(expected))
+        self.assertEqual(len(result.files), len(expected))
+        with ZipFile(BytesIO(build_csv_zip(result.files))) as archive:
+            self.assertEqual(set(archive.namelist()), set(expected))
+            for filename, (accounts, promise_date) in expected.items():
+                with self.subTest(filename=filename):
+                    reader = csv.DictReader(StringIO(archive.read(filename).decode("utf-8-sig")))
+                    rows = list(reader)
+                    self.assertCountEqual([row["primary_key"] for row in rows], [f"\t{account}" for account in accounts])
+                    if promise_date:
+                        self.assertEqual({row["PTP Date"] for row in rows}, {promise_date.isoformat()})
+                    else:
+                        self.assertNotIn("PTP Date", reader.fieldnames)
+        with ZipFile(BytesIO(build_excel_zip(result.files))) as archive:
+            self.assertEqual(set(archive.namelist()), {f"{filename[:-4]}.xlsx" for filename in expected})
+        summary = result.summary[0]
+        self.assertEqual(summary[UNASSIGNED_DESTINATION], 2)
+        self.assertEqual(summary["Multiple placements"], 1)
+        self.assertEqual((summary["BP matched"], summary["FFUP matched"]), (2, 6))
+        review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
+        try:
+            headers, *rows = review["NO PAY"].values
+            status_column = headers.index("Lookup Status")
+            statuses = {row[0]: row[status_column] for row in rows}
+            self.assertEqual(statuses["009"], UNASSIGNED_DESTINATION)
+            self.assertEqual(statuses["010"], "Multiple placements")
+            self.assertEqual(statuses["011"], UNASSIGNED_DESTINATION)
+        finally:
+            review.close()

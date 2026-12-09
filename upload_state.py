@@ -28,6 +28,7 @@ NEW_ENDO_OUTPUT_UPLOADS_VERSION = 1
 UPLOAD_GENERATION_KEY = "_upload_generation"
 INBOUND_LOOKUP_FALLBACK_CACHE_KEY = "inbound_reply_lookup_fallback"
 INBOUND_TOTALS_UPLOAD_KEY = "inbound_reply_totals_upload"
+GEO_RECO_WORKBOOKS_KEY = "geo_reco_workbooks"
 UPLOAD_KEYS = (
     "source_upload", "template_upload", "geo_b2_autostat_uploads",
     "reco_ptp_upload", "reco_ptp_geo_upload", "reco_ptp_reco_upload",
@@ -42,7 +43,7 @@ UPLOAD_KEYS = (
 )
 FILE_STATE_KEYS = {
     "result", "source_info", "template_info", "source_previews", "sheet_output_modes",
-    "reco_ptp_result",
+    GEO_RECO_WORKBOOKS_KEY, "reco_ptp_result", "reco_ptp_database_catalog",
     "geo_autostat_result", "geo_b2_autostat_result", "geo_b2_autostat_source_info",
     "autostat_result", "autostat_source_info", "autostat_b2_result", "autostat_b2_source_info",
     "b2_result", "b2_source_info", "b4_result", "b4_source_info",
@@ -58,7 +59,7 @@ FILE_STATE_KEYS = {
 FILE_STATE_PREFIXES = (
     "new_endo_source_",
     "source_password_",
-    "reco_ptp_sheets_",
+    "reco_ptp_sheets_", "reco_ptp_database_",
     "source_sheet_", "template_sheet_", "source_header_", "template_header_",
     "manual_mapping_", "source_mapping_", "output_mode_", "preview_file_",
     "download_", "excel_download_", "b2_sheet_", "b2_header_", "b2_preview_",

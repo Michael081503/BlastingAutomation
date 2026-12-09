@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import unittest
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from unittest.mock import patch
 
+import streamlit as st
 from openpyxl import Workbook
+from streamlit.runtime.pages_manager import PagesManager
 from streamlit.testing.v1 import AppTest
 
 from automation import create_default_csv_template
@@ -55,6 +58,104 @@ class ClearUploadStateTests(unittest.TestCase):
 
 
 class ClearUploadPageTests(unittest.TestCase):
+    def test_direct_reco_ptp_link_renders_shared_database_uploader_on_first_run(self):
+        with patch.object(PagesManager, "uses_pages_directory", True):
+            app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/RECO_PTP.py").run(timeout=20)
+
+        self.assertFalse(app.exception)
+        self.assertEqual(
+            [uploader.proto.label for uploader in app.main.get("file_uploader")],
+            ["PTP & PAID workbook", "GEO & RECO databases"],
+        )
+        self.assertFalse(app.sidebar.get("file_uploader"))
+
+    def test_reco_ptp_uses_geo_reco_uploads_and_clears_results_when_a_database_is_removed(self):
+        headers = ["account", "card_no", "placement", "email", "phone_1", "Area"]
+        geo = Upload("GEO.xlsx", workbook_bytes(
+            headers, ["001", "CARD1", "Level 1", "geo@example.com", "09171234567", "Region 3"], "OVERALL",
+        ))
+        reco = Upload("RECO.xlsx", workbook_bytes(
+            headers, ["002", "CARD2", "Level 6", "reco@example.com", "09181234567", None], "OVERALL",
+        ))
+        ptp = Upload("PTP & PAID.xlsx", workbook_bytes(
+            ["account", "card_no", "ptp_date"], ["001", "CARD1", date(2026, 12, 3)], "PTP",
+        ))
+        uploads = {"source_upload": [geo, reco], "reco_ptp_upload": ptp}
+        file_uploader = st.file_uploader
+
+        def upload_workbook(label, **kwargs):
+            file_uploader(label, **kwargs)
+            return uploads.get(kwargs["key"])
+
+        with patch("agent_cycle_page.manila_today", return_value=date(2026, 12, 2)) as manila_today, \
+                patch("streamlit.file_uploader", side_effect=upload_workbook) as uploader:
+            app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
+            self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])
+            shared_uploader, = app.sidebar.get("file_uploader")
+            app.switch_page("pages/RECO_PTP.py").run(timeout=20)
+            self.assertFalse(app.sidebar.get("file_uploader"))
+            ptp_uploader, database_uploader = app.main.get("file_uploader")
+            self.assertEqual(ptp_uploader.proto.label, "PTP & PAID workbook")
+            self.assertEqual(database_uploader.proto.label, "GEO & RECO databases")
+            self.assertTrue(database_uploader.proto.multiple_files)
+            self.assertEqual(database_uploader.proto.id, shared_uploader.proto.id)
+            self.assertEqual(
+                [node.proto.label for node in app.main if node.type in {"file_uploader", "multiselect"}],
+                ["PTP & PAID workbook", "Sheets to automate", "GEO & RECO databases"],
+            )
+            app.multiselect[0].select("PTP").run(timeout=20)
+            self.assertFalse(app.exception)
+            upcoming = app.session_state["reco_ptp_result"][1]
+            self.assertEqual((upcoming.summary[0]["BP matched"], upcoming.summary[0]["FFUP matched"]), (1, 0))
+            self.assertTrue(all(file.headers[-1] == "PTP Date" and file.records[0]["PTP Date"] == date(2026, 12, 3)
+                                for file in upcoming.files))
+            self.assertEqual([file.filename for file in upcoming.files], [
+                "RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv",
+            ])
+
+            manila_today.return_value = date(2026, 12, 3)
+            app.run(timeout=20)
+            current = app.session_state["reco_ptp_result"][1]
+            self.assertEqual((current.summary[0]["Matched"], current.summary[0]["BP matched"],
+                              current.summary[0]["FFUP matched"]), (1, 0, 1))
+            self.assertEqual([file.filename for file in current.files],
+                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
+            self.assertEqual({call.kwargs["key"] for call in uploader.call_args_list},
+                             {"source_upload", "template_upload", "reco_ptp_upload"})
+
+            manila_today.return_value = date(2026, 12, 4)
+            app.run(timeout=20)
+            current = app.session_state["reco_ptp_result"][1]
+            self.assertEqual((current.summary[0]["BP matched"], current.summary[0]["FFUP matched"]), (0, 1))
+            self.assertEqual([file.filename for file in current.files],
+                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
+
+            app.switch_page("app.py").run(timeout=20)
+            self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])
+            shared_uploader, = app.sidebar.get("file_uploader")
+            self.assertEqual(database_uploader.proto.id, shared_uploader.proto.id)
+            app.switch_page("pages/RECO_PTP.py").run(timeout=20)
+
+            uploads["reco_ptp_upload"] = Upload("PTP & PAID.xlsx", workbook_bytes(
+                ["account", "card_no", "ptp_date"], ["001", "CARD1", "invalid date"], "PTP",
+            ))
+            app.run(timeout=20)
+            app.multiselect[0].select("PTP").run(timeout=20)
+            undated = app.session_state["reco_ptp_result"][1]
+            self.assertEqual(undated.summary[0]["Missing or invalid PTP Date"], 1)
+            self.assertFalse(undated.files)
+            self.assertTrue(any("need a valid PTP Date" in message.value for message in app.warning))
+
+            uploads["source_upload"] = [geo]
+            app.run(timeout=20)
+            self.assertNotIn("reco_ptp_result", app.session_state)
+            self.assertFalse(app.get("download_button"))
+            self.assertTrue(any("Add RECO" in message.value for message in app.info))
+
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertNotIn("geo_reco_workbooks", app.session_state)
+            self.assertNotIn("reco_ptp_database_catalog", app.session_state)
+
     def test_geo_reco_clears_source_template_and_hidden_page_results_without_resurrecting_uploads(self):
         source = Upload("GEO-RECO.xlsx", workbook_bytes(
             ["primary_key", "cardnumber", "email", "phone"], ["00001", "CARD1", "one@example.com", "09171234567"],

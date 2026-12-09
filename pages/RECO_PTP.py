@@ -1,29 +1,77 @@
 """RECO PTP page entry point."""
 
+from dataclasses import dataclass
 from functools import partial
 from hashlib import sha256
 from pathlib import Path
 
 import streamlit as st
 
+import agent_cycle_page
 from automation import XLSX_MIME, AutomationError, inspect_workbook
 from branding import render_bank_branding
 from exports import build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
-from reco_ptp import prepare_ptp_outputs
-from upload_state import upload_widget_key
+from reco_ptp import (
+    AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, UNASSIGNED_DESTINATION,
+    placement_database_sheets, prepare_ptp_outputs, ptp_week_end,
+)
+from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 
 
-def render_reco_ptp() -> None:
+@dataclass(frozen=True)
+class LookupDatabase:
+    name: str
+    data: bytes
+    digest: str
+    sheets: tuple[str, ...]
+
+
+def render_lookup_databases() -> dict[str, LookupDatabase]:
+    previous = st.session_state.pop("reco_ptp_database_catalog", {})
+    catalog = {}
+    candidates: dict[str, list[LookupDatabase]] = {"GEO": [], "RECO": []}
+    for name, data in st.session_state.get(GEO_RECO_WORKBOOKS_KEY, ()):
+        if data is None:
+            continue
+        digest = sha256(data).hexdigest()
+        if digest in catalog:
+            continue
+        try:
+            groups = previous[digest] if digest in previous else placement_database_sheets(data)
+        except AutomationError as exc:
+            st.warning(f"Could not use {name} for placement lookup. {exc}")
+            continue
+        catalog[digest] = groups
+        for label, sheets in groups.items():
+            candidates[label].append(LookupDatabase(name, data, digest, sheets))
+    if catalog:
+        st.session_state["reco_ptp_database_catalog"] = catalog
+
+    databases = {}
+    for label, workbooks in candidates.items():
+        if len(workbooks) == 1:
+            databases[label] = workbooks[0]
+            st.caption(f"{label} database from shared uploads · {workbooks[0].name}")
+        elif workbooks:
+            index = st.selectbox(
+                f"{label} database from shared uploads", range(len(workbooks)),
+                format_func=lambda index, choices=workbooks: choices[index].name,
+                key=f"reco_ptp_database_{label.lower()}",
+            )
+            databases[label] = workbooks[index]
+    if missing := [label for label in candidates if label not in databases]:
+        st.info(f"Add {' and '.join(missing)} under **GEO & RECO databases** to look up placements.")
+    return databases
+
+
+def render_reco_ptp(inputs=None) -> None:
     render_bank_branding()
-    st.title("RECO PTP")
-
-    source = st.file_uploader("PTP & PAID workbook", type=["xlsx"], key=upload_widget_key("reco_ptp_upload"))
-    sheet_picker = st.container()
-    geo_column, reco_column = st.columns(2)
-    with geo_column:
-        geo = st.file_uploader("GEO database", type=["xlsx"], key=upload_widget_key("reco_ptp_geo_upload"))
-    with reco_column:
-        reco = st.file_uploader("RECO database", type=["xlsx"], key=upload_widget_key("reco_ptp_reco_upload"))
+    if inputs is None:
+        inputs = st.container()
+    with inputs:
+        st.title("RECO PTP")
+        source = st.file_uploader("PTP & PAID workbook", type=["xlsx"], key=upload_widget_key("reco_ptp_upload"))
+    databases = render_lookup_databases()
 
     previous = st.session_state.pop("reco_ptp_result", None)
     if source is None:
@@ -41,32 +89,48 @@ def render_reco_ptp() -> None:
         return
 
     source_digest = sha256(data).hexdigest()
-    selected = sheet_picker.multiselect(
+    selected = inputs.multiselect(
         "Sheets to automate",
         [sheet.name for sheet in sheets],
         key=upload_widget_key(f"reco_ptp_sheets_{source_digest}"),
         placeholder="Choose one or more sheets",
     )
-    if not selected:
-        return
-    if geo is None or reco is None:
-        st.info("Upload both databases to look up placements.")
+    if not selected or len(databases) != 2:
         return
 
     selected_sheets = tuple(sheet.name for sheet in sheets if sheet.name in selected)
-    geo_data, reco_data = geo.getvalue(), reco.getvalue()
-    signature = ("campaign", source_digest, selected_sheets, sha256(geo_data).hexdigest(), sha256(reco_data).hexdigest())
+    geo, reco = databases["GEO"], databases["RECO"]
+    today = agent_cycle_page.manila_today()
+    week_end = ptp_week_end(today)
+    signature = (PTP_DESTINATIONS, PTP_FOLLOW_UP, today, week_end, source_digest, selected_sheets,
+                 geo.digest, geo.sheets, reco.digest, reco.sheets)
     if previous is not None and previous[0] == signature:
         result = previous[1]
     else:
         try:
             with st.spinner("Looking up placements and preparing campaign files…"):
-                result = prepare_ptp_outputs(data, selected_sheets, geo_data, reco_data)
+                result = prepare_ptp_outputs(
+                    data, selected_sheets, geo.data, reco.data, database_sheets={"GEO": geo.sheets, "RECO": reco.sheets},
+                    today=today,
+                )
         except AutomationError as exc:
             st.error(str(exc))
             return
     st.session_state["reco_ptp_result"] = (signature, result)
+    missing_dates = sum(row[MISSING_PTP_DATE] for row in result.summary)
+    if missing_dates:
+        st.warning(f"{missing_dates:,} matched rows need a valid PTP Date before export. See Placement lookup details.")
+    unassigned = sum(row[UNASSIGNED_DESTINATION] for row in result.summary)
+    if unassigned:
+        st.warning(f"{unassigned:,} matched rows need a destination before export. See Placement lookup details.")
+    deferred = sum(row[AFTER_PTP_WEEK] for row in result.summary)
+    if deferred:
+        st.info(f"Holding {deferred:,} matched rows with PTP dates after Sunday, {week_end:%d %b %Y}.")
     if result.files:
+        st.caption(
+            f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
+            f"BP covers dates after {today:%d %b %Y} through the cutoff. {PTP_FOLLOW_UP} covers today and earlier."
+        )
         output_format = st.selectbox("Output files", ("CSV (.csv)", "Excel (.xlsx)"), key="reco_ptp_output_format")
         excel = output_format == "Excel (.xlsx)"
         build_archive = build_excel_zip if excel else build_csv_zip
@@ -81,7 +145,7 @@ def render_reco_ptp() -> None:
                 f"Download {filename}", partial(build_file, file), file_name=filename,
                 mime=XLSX_MIME if excel else "text/csv", on_click="ignore", key=f"reco_ptp_download_{file.filename}",
             )
-    else:
+    elif not (missing_dates or unassigned or deferred):
         st.info("No matched accounts with valid Email or Viber contacts were found on the selected sheets.")
 
     with st.expander("Placement lookup details"):
@@ -93,4 +157,13 @@ def render_reco_ptp() -> None:
 
 
 if __name__ == "__main__":
-    render_reco_ptp()
+    from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+    context = get_script_run_ctx(suppress_warning=True)
+    if context and Path(context.main_script_path).resolve() != Path(__file__).resolve():
+        # A direct link can reach this script before the app registers navigation.
+        from app import main
+
+        main()
+    else:
+        render_reco_ptp()

@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 8:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 9:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
@@ -36,11 +36,12 @@ from exports import (
 )
 from email_validation import EMAIL_VALIDATION_VERSION
 from geo_autostat import render_geo_autostat
-from upload_state import upload_widget_key
+from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 from workbook_password import needs_workbook_password, unlock_workbook
 from agent_cycle_page import manila_today, render_agent_cycle
 from agent_availability import AGENT_AVAILABILITY_VERSION
 from agent_availability_page import render_agent_availability
+from pages.RECO_PTP import render_reco_ptp
 
 from automation import (
     CSV_OUTPUT_ENCODINGS,
@@ -98,6 +99,39 @@ def show_preview(records: list[dict], count: int, headers: list[str]) -> None:
     st.caption(f"{min(count, 100):,} / {count:,} rows")
 
 
+def render_shared_workbooks() -> None:
+    uploaded = st.file_uploader(
+        "GEO & RECO databases", type=["xlsx"], accept_multiple_files=True, key=upload_widget_key("source_upload"),
+        help="Add both workbooks here. They are available on GEO & RECO and RECO PTP.",
+    )
+    uploads = uploaded if isinstance(uploaded, list) else [uploaded] if uploaded is not None else []
+    workbooks = []
+    unlocked = {}
+    for upload in uploads:
+        data = upload.getvalue()
+        if needs_workbook_password(data):
+            digest = hashlib.sha256(data).hexdigest()
+            if digest not in unlocked:
+                password = st.text_input(
+                    "Workbook password" if len(uploads) == 1 else f"Workbook password for {upload.name}",
+                    type="password", key=f"source_password_{digest}",
+                )
+                unlocked[digest] = None
+                if password:
+                    try:
+                        unlocked[digest] = unlock_workbook(data, password)
+                    except AutomationError as exc:
+                        st.error(str(exc))
+                else:
+                    st.info("Enter the workbook password to prepare the files.")
+            data = unlocked[digest]
+        workbooks.append((upload.name, data))
+    if workbooks:
+        st.session_state[GEO_RECO_WORKBOOKS_KEY] = workbooks
+    else:
+        st.session_state.pop(GEO_RECO_WORKBOOKS_KEY, None)
+
+
 def render_workbook_page() -> None:
     st.title("GEO & RECO")
     if st.session_state.get("campaign_csv_default_version") != CSV_CAMPAIGN_DEFAULT_VERSION:
@@ -139,33 +173,32 @@ def render_workbook_page() -> None:
             on_click="ignore",
         )
 
-    source_file = st.file_uploader("Source workbook", type=["xlsx"], key=upload_widget_key("source_upload"))
     source_panel = st.container()
     assignment_panel = st.container(key="agent_assignment_section")
     download_area = st.container()
     autostat_panel = st.container(key="geo_autostat_section")
     settings = st.container(key="optional_settings_section")
-    if source_file is not None:
-        source_bytes = source_file.getvalue()
+    workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
+    if workbooks:
+        workbook_index = 0
+        if len(workbooks) > 1:
+            workbook_index = source_panel.selectbox(
+                "Source workbook", range(len(workbooks)), key="geo_reco_source_workbook",
+                format_func=lambda index: workbooks[index][0],
+            )
+        source_name, source_bytes = workbooks[workbook_index]
         try:
-            if needs_workbook_password(source_bytes):
-                password = st.text_input(
-                    "Workbook password", type="password",
-                    key=f"source_password_{hashlib.sha256(source_bytes).hexdigest()}",
-                )
-                if not password:
-                    st.session_state.pop("result", None)
-                    st.session_state.pop("geo_autostat_result", None)
-                    st.session_state.pop("new_endo_source_cache", None)
-                    st.info("Enter the workbook password to prepare the files.")
-                    return
-                source_bytes = unlock_workbook(source_bytes, password)
+            if source_bytes is None:
+                st.session_state.pop("result", None)
+                st.session_state.pop("geo_autostat_result", None)
+                st.session_state.pop("new_endo_source_cache", None)
+                return
             source_sheets = workbook_info(source_bytes)
         except AutomationError as exc:
             st.session_state.pop("result", None)
             st.session_state.pop("geo_autostat_result", None)
             st.session_state.pop("new_endo_source_cache", None)
-            st.error(str(exc))
+            source_panel.error(str(exc))
             return
     with settings:
         template_file = st.file_uploader(
@@ -175,10 +208,11 @@ def render_workbook_page() -> None:
             help="Upload your template, or use the built-in template with all 16 campaign headers.",
         )
 
-    if source_file is None:
+    if not workbooks:
         st.session_state.pop("new_endo_source_cache", None)
         st.session_state.pop("result", None)
         st.session_state.pop("geo_autostat_result", None)
+        source_panel.info("Add an Excel file under **GEO & RECO workbooks** in the sidebar.")
         with assignment_panel:
             render_agent_cycle()
         return
@@ -380,7 +414,7 @@ def render_workbook_page() -> None:
         grouped = output_mode == grouped_label
 
     signature = (
-        source_digest, source_file.name, template_digest, source_sheet, source_header,
+        source_digest, source_name, template_digest, source_sheet, source_header,
         template_sheet, template_header, template_extension,
         TARGET_HEADERS, DEFAULT_TEMPLATE_HEADERS, CAMPAIGN_SOURCE_UID_HEADER, grouped, tuple(OUTPUT_FILENAMES.items()), ZIP_FILENAME,
         tuple(CHANNEL_SUFFIXES.items()), EMAIL_VALIDATION_VERSION, ".csv", encoding, MAPPING_VERSION, geo,
@@ -429,7 +463,7 @@ def render_workbook_page() -> None:
                     else:
                         bundle = build_sheet_exports(
                             template_bytes, mapped.records, template_sheet, template_header,
-                            base_name=output_filename(source_file.name, source_sheet),
+                            base_name=output_filename(source_name, source_sheet),
                             label=source_sheet, template_extension=template_extension, encoding=encoding,
                             agents=agents, reco=not geo,
                         )
@@ -504,7 +538,7 @@ def render_workbook_page() -> None:
 
     with autostat_panel:
         render_geo_autostat(
-            source_file.name, source_bytes, source_sheet, source_header, len(source_info.headers),
+            source_name, source_bytes, source_sheet, source_header, len(source_info.headers),
             source_columns if source_columns is not None else defaults, encoding=encoding,
         )
 
@@ -569,9 +603,14 @@ def render_workbook_page() -> None:
 
 def main() -> None:
     st.set_page_config(page_title="Security Bank | Blasting Automation", page_icon=str(BANK_ICON), layout="wide")
+    ptp_inputs = None
+
+    def render_ptp_page() -> None:
+        render_reco_ptp(ptp_inputs)
+
     page = st.navigation([
         st.Page(render_workbook_page, title="GEO & RECO", icon=":material/folder_copy:", default=True),
-        st.Page("pages/RECO_PTP.py", title="RECO PTP", icon=":material/assignment:", url_path="RECO_PTP"),
+        st.Page(render_ptp_page, title="RECO PTP", icon=":material/assignment:", url_path="RECO_PTP"),
         st.Page("pages/NEGATIVE_B2.py", title="NEGATIVE B2 & B4", icon=":material/compare_arrows:", url_path="NEGATIVE_B2"),
         st.Page("pages/AUTOSTAT.py", title="AUTOSTAT", icon=":material/mark_email_read:", url_path="AUTOSTAT"),
         st.Page("pages/SBC_INSURANCE.py", title="SBC INSURANCE", icon=":material/health_and_safety:", url_path="SBC_INSURANCE"),
@@ -579,6 +618,13 @@ def main() -> None:
         st.Page("pages/SCHEDULE.py", title="SCHEDULE", icon=":material/calendar_month:", url_path="SCHEDULE"),
     ])
     with workspace_page(page.url_path):
+        # Keep the shared uploader in the entry point so its files follow page navigation.
+        if page.url_path == "RECO_PTP":
+            ptp_inputs = st.container()
+            render_shared_workbooks()
+        else:
+            with st.sidebar.expander("GEO & RECO workbooks", expanded=not page.url_path):
+                render_shared_workbooks()
         page.run()
 
 
