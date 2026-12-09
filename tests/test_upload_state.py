@@ -64,8 +64,57 @@ class ClearUploadPageTests(unittest.TestCase):
 
         self.assertFalse(app.exception)
         self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
-        self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")], ["Source workbook"])
+        self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")],
+                         ["Source workbook", "Blast CSV files"])
         self.assertFalse(app.metric)
+
+    def test_dashboard_accepts_blast_csv_and_counts_its_contacts_and_placements(self):
+        csv_key = "dashboard_source_csv_upload"
+        uploads = {csv_key: [
+            Upload("GEO R3_Email.csv", (
+                "Email;Phone;Level;AREA;FullName\n"
+                "one@example.com;;L1;R3;José\n"
+                "invalid;;L1;Region 3;Client\n"
+            ).encode("cp1252")),
+            Upload("RECO.csv", (
+                "debtor_email,Phone (01),placement,Area\n"
+                "two@example.com,+63 917 123 4567,6,Mindanao\n"
+                ",09181234567,Level 6,mindanao\n"
+            ).encode("utf-8-sig")),
+        ]}
+        file_uploader = st.file_uploader
+
+        def upload_file(label, **kwargs):
+            file_uploader(label, **kwargs)
+            return uploads.get(kwargs["key"])
+
+        with patch.object(PagesManager, "uses_pages_directory", True), \
+                patch("streamlit.file_uploader", side_effect=upload_file):
+            app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.main.get("file_uploader")[1].proto.type, [".csv"])
+            self.assertEqual([metric.value for metric in app.metric], ["1", "0"])
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 0},
+            ])
+            self.assertEqual([widget.label for widget in app.selectbox], ["File to summarize"])
+
+            app.selectbox[0].set_value(1).run(timeout=20)
+            self.assertEqual([metric.value for metric in app.metric], ["1", "2"])
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 2},
+            ])
+
+            uploads[csv_key] = [Upload("RECO.csv", b"Email,Phone\n\"unfinished")]
+            app.run(timeout=20)
+            self.assertFalse(app.metric)
+            self.assertIn("invalid quoted field", app.error[0].value)
+
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertFalse(app.error)
+            self.assertFalse(app.metric)
+            self.assertNotIn("blast_dashboard_counts", app.session_state)
 
     def test_dashboard_updates_channel_counts_on_sheet_selection_replacement_and_clear(self):
         headers = ["account", "email", "phone_1", "placement", "Area"]
