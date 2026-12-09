@@ -91,7 +91,10 @@ class ClearUploadPageTests(unittest.TestCase):
                 patch("streamlit.file_uploader", side_effect=upload_workbook) as uploader:
             app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
             self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])
-            shared_uploader, = app.sidebar.get("file_uploader")
+            self.assertFalse(app.sidebar.get("file_uploader"))
+            shared_uploader, template_uploader = app.main.get("file_uploader")
+            self.assertEqual(shared_uploader.proto.label, "Source workbook")
+            self.assertEqual(template_uploader.proto.label, "Template (optional)")
             app.switch_page("pages/RECO_PTP.py").run(timeout=20)
             self.assertFalse(app.sidebar.get("file_uploader"))
             ptp_uploader, database_uploader = app.main.get("file_uploader")
@@ -132,7 +135,7 @@ class ClearUploadPageTests(unittest.TestCase):
 
             app.switch_page("app.py").run(timeout=20)
             self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])
-            shared_uploader, = app.sidebar.get("file_uploader")
+            shared_uploader = app.main.get("file_uploader")[0]
             self.assertEqual(database_uploader.proto.id, shared_uploader.proto.id)
             app.switch_page("pages/RECO_PTP.py").run(timeout=20)
 

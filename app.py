@@ -99,10 +99,11 @@ def show_preview(records: list[dict], count: int, headers: list[str]) -> None:
     st.caption(f"{min(count, 100):,} / {count:,} rows")
 
 
-def render_shared_workbooks() -> None:
+def render_shared_workbooks(*, source_page: bool = False) -> None:
     uploaded = st.file_uploader(
-        "GEO & RECO databases", type=["xlsx"], accept_multiple_files=True, key=upload_widget_key("source_upload"),
-        help="Add both workbooks here. They are available on GEO & RECO and RECO PTP.",
+        "Source workbook" if source_page else "GEO & RECO databases",
+        type=["xlsx"], accept_multiple_files=True, key=upload_widget_key("source_upload"),
+        help=None if source_page else "Add both workbooks here. They are available on GEO & RECO and RECO PTP.",
     )
     uploads = uploaded if isinstance(uploaded, list) else [uploaded] if uploaded is not None else []
     workbooks = []
@@ -133,7 +134,6 @@ def render_shared_workbooks() -> None:
 
 
 def render_workbook_page() -> None:
-    st.title("GEO & RECO")
     if st.session_state.get("campaign_csv_default_version") != CSV_CAMPAIGN_DEFAULT_VERSION:
         st.session_state["campaign_output_format"] = "CSV (.csv)"
         st.session_state["campaign_csv_default_version"] = CSV_CAMPAIGN_DEFAULT_VERSION
@@ -183,7 +183,7 @@ def render_workbook_page() -> None:
         workbook_index = 0
         if len(workbooks) > 1:
             workbook_index = source_panel.selectbox(
-                "Source workbook", range(len(workbooks)), key="geo_reco_source_workbook",
+                "Workbook to process", range(len(workbooks)), key="geo_reco_source_workbook",
                 format_func=lambda index: workbooks[index][0],
             )
         source_name, source_bytes = workbooks[workbook_index]
@@ -212,7 +212,6 @@ def render_workbook_page() -> None:
         st.session_state.pop("new_endo_source_cache", None)
         st.session_state.pop("result", None)
         st.session_state.pop("geo_autostat_result", None)
-        source_panel.info("Add an Excel file under **GEO & RECO workbooks** in the sidebar.")
         with assignment_panel:
             render_agent_cycle()
         return
@@ -619,11 +618,14 @@ def main() -> None:
     ])
     with workspace_page(page.url_path):
         # Keep the shared uploader in the entry point so its files follow page navigation.
-        if page.url_path == "RECO_PTP":
+        if not page.url_path:
+            st.title("GEO & RECO")
+            render_shared_workbooks(source_page=True)
+        elif page.url_path == "RECO_PTP":
             ptp_inputs = st.container()
             render_shared_workbooks()
         else:
-            with st.sidebar.expander("GEO & RECO workbooks", expanded=not page.url_path):
+            with st.sidebar.expander("GEO & RECO workbooks"):
                 render_shared_workbooks()
         page.run()
 
