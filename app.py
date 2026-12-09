@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 9:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 13:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
@@ -36,11 +36,12 @@ from exports import (
 )
 from email_validation import EMAIL_VALIDATION_VERSION
 from geo_autostat import render_geo_autostat
-from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
+from upload_state import GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 from workbook_password import needs_workbook_password, unlock_workbook
 from agent_cycle_page import manila_today, render_agent_cycle
 from agent_availability import AGENT_AVAILABILITY_VERSION
 from agent_availability_page import render_agent_availability
+from pages.DASHBOARD import render_blast_dashboard
 from pages.RECO_PTP import render_reco_ptp
 
 from automation import (
@@ -324,6 +325,8 @@ def render_workbook_page() -> None:
 
         can_prepare = bool({"email", "phone"}.intersection(source_info.available_fields)
                            and {"primary_key", "cardnumber"}.intersection(source_info.available_fields))
+        sheet_layouts = st.session_state.setdefault(GEO_RECO_SHEET_LAYOUTS_KEY, {})
+        sheet_layouts[source_digest, source_sheet] = (source_header, source_columns)
         if not can_prepare:
             st.info("Select an email or phone column and an account-number column under Source columns in the sidebar to prepare the template.")
             st.session_state.pop("result", None)
@@ -608,6 +611,7 @@ def main() -> None:
         render_reco_ptp(ptp_inputs)
 
     page = st.navigation([
+        st.Page(render_blast_dashboard, title="DASHBOARD", icon=":material/dashboard:", url_path="DASHBOARD"),
         st.Page(render_workbook_page, title="GEO & RECO", icon=":material/folder_copy:", default=True),
         st.Page(render_ptp_page, title="RECO PTP", icon=":material/assignment:", url_path="RECO_PTP"),
         st.Page("pages/NEGATIVE_B2.py", title="NEGATIVE B2 & B4", icon=":material/compare_arrows:", url_path="NEGATIVE_B2"),
@@ -618,8 +622,8 @@ def main() -> None:
     ])
     with workspace_page(page.url_path):
         # Keep the shared uploader in the entry point so its files follow page navigation.
-        if not page.url_path:
-            st.title("GEO & RECO")
+        if page.url_path in ("", "DASHBOARD"):
+            st.title(page.title)
             render_shared_workbooks(source_page=True)
         elif page.url_path == "RECO_PTP":
             ptp_inputs = st.container()

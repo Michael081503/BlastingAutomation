@@ -58,6 +58,79 @@ class ClearUploadStateTests(unittest.TestCase):
 
 
 class ClearUploadPageTests(unittest.TestCase):
+    def test_direct_dashboard_link_renders_shared_source_uploader(self):
+        with patch.object(PagesManager, "uses_pages_directory", True):
+            app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
+
+        self.assertFalse(app.exception)
+        self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
+        self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")], ["Source workbook"])
+        self.assertFalse(app.metric)
+
+    def test_dashboard_updates_channel_counts_on_sheet_selection_replacement_and_clear(self):
+        headers = ["account", "email", "phone_1", "placement", "Area"]
+        workbook = Workbook()
+        negative = workbook.active
+        negative.title = "NEGATIVE"
+        negative.append(headers)
+        negative.append(["001", "one@example.com", None, 1, "R3"])
+        negative.append(["002", "invalid", "+63 917 123 4567", "L1", "Region 3"])
+        negative.append(["003", "three@example.com", "09181234567", "Level 6", "Mindanao"])
+        negative.append(["004", "invalid", "invalid", "Level 6", "Mindanao"])
+        other = workbook.create_sheet("OTHER")
+        other.append(headers)
+        other.append(["005", None, "09191234567", None, None])
+        data = BytesIO()
+        workbook.save(data)
+        workbook.close()
+
+        uploads = {"source_upload": [Upload("GEO.xlsx", data.getvalue())]}
+        file_uploader = st.file_uploader
+        navigation = st.navigation
+
+        def upload_workbook(label, **kwargs):
+            file_uploader(label, **kwargs)
+            return uploads.get(kwargs["key"])
+
+        with patch("streamlit.file_uploader", side_effect=upload_workbook), \
+                patch("streamlit.navigation", wraps=navigation) as pages:
+            app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertEqual([page.title for page in pages.call_args.args[0]][:2], ["DASHBOARD", "GEO & RECO"])
+            source_id = app.main.get("file_uploader")[0].proto.id
+            files = app.session_state["result"]["files"]
+            totals = [str(sum(file.count for file in files if file.channel == channel))
+                      for channel in ("email", "viber")]
+
+            app.switch_page("pages/DASHBOARD.py").run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertEqual(app.main.get("file_uploader")[0].proto.id, source_id)
+            self.assertEqual([metric.value for metric in app.metric], totals)
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 1},
+                {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 1},
+            ])
+
+            app.selectbox[0].set_value("OTHER").run(timeout=20)
+            self.assertEqual([metric.value for metric in app.metric], ["0", "1"])
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Placement": "Unspecified", "Email": 0, "Viber": 1},
+            ])
+
+            uploads["source_upload"] = [Upload("GEO.xlsx", workbook_bytes(
+                ["account", "email", "placement"], ["006", "six@example.com", "Level 6"],
+            ))]
+            app.run(timeout=20)
+            self.assertEqual([metric.value for metric in app.metric], ["1", "0"])
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Placement": "Level 6", "Email": 1, "Viber": 0},
+            ])
+
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.metric)
+            self.assertNotIn("blast_dashboard_counts", app.session_state)
+
     def test_direct_reco_ptp_link_renders_shared_database_uploader_on_first_run(self):
         with patch.object(PagesManager, "uses_pages_directory", True):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/RECO_PTP.py").run(timeout=20)
