@@ -253,6 +253,7 @@
 }
 
 [data-testid="stSidebar"] {
+    max-height: 100dvh;
     background: linear-gradient(180deg, #162b25, var(--sbc-inset) 32rem);
     border-right: 1px solid var(--sbc-border);
 }
