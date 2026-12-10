@@ -249,31 +249,33 @@ class ClearUploadPageTests(unittest.TestCase):
             app.multiselect[0].select("PTP").run(timeout=20)
             self.assertFalse(app.exception)
             upcoming = app.session_state["reco_ptp_result"][1]
-            self.assertEqual((upcoming.summary[0]["BP matched"], upcoming.summary[0]["FFUP matched"]), (1, 0))
+            self.assertEqual((upcoming.summary[0]["BP matched"], upcoming.summary[0]["FFUP matched"]), (0, 1))
             self.assertTrue(all(file.headers[-1] == "PTPDate" and file.records[0]["PTPDate"] == date(2026, 12, 3)
                                 for file in upcoming.files))
             self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
             self.assertTrue(any("CHCode shows the agent code" in message.value for message in app.caption))
+            self.assertTrue(any("FFUP covers dates after 02 Dec 2026 through the cutoff. BP covers today and earlier."
+                                in message.value for message in app.caption))
             self.assertEqual([file.filename for file in upcoming.files], [
-                "RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv",
+                "RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv",
             ])
 
             manila_today.return_value = date(2026, 12, 3)
             app.run(timeout=20)
             current = app.session_state["reco_ptp_result"][1]
             self.assertEqual((current.summary[0]["Matched"], current.summary[0]["BP matched"],
-                              current.summary[0]["FFUP matched"]), (1, 0, 1))
+                              current.summary[0]["FFUP matched"]), (1, 1, 0))
             self.assertEqual([file.filename for file in current.files],
-                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
+                             ["RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv"])
             self.assertEqual({call.kwargs["key"] for call in uploader.call_args_list},
                              {"source_upload", "template_upload", "reco_ptp_upload"})
 
             manila_today.return_value = date(2026, 12, 4)
             app.run(timeout=20)
             current = app.session_state["reco_ptp_result"][1]
-            self.assertEqual((current.summary[0]["BP matched"], current.summary[0]["FFUP matched"]), (0, 1))
+            self.assertEqual((current.summary[0]["BP matched"], current.summary[0]["FFUP matched"]), (1, 0))
             self.assertEqual([file.filename for file in current.files],
-                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
+                             ["RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv"])
 
             app.switch_page("app.py").run(timeout=20)
             self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])

@@ -46,6 +46,10 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                         row["PTPDate"] for file in result.files if file.channel == channel for row in file.records
                     ]
                     self.assertCountEqual(exported, included)
+                for file in result.files:
+                    group = file.filename.split(" - ")[2]
+                    for row in file.records:
+                        self.assertEqual(group, "FFUP" if row["PTPDate"] > today else "BP")
                 self.assertEqual(result.summary[0][AFTER_PTP_WEEK], len(promises) - len(included))
                 review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
                 try:
@@ -79,7 +83,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             database_row("010", "Level 1", "BEL"),
             database_row("011", "Level 7", "CARDS"),
         ]))
-        today, past, future = date(2026, 12, 9), date(2026, 12, 8), date(2026, 12, 10)
+        today, past, future = date(2026, 12, 10), date(2026, 12, 9), date(2026, 12, 12)
         promises = [
             (account, f"Card-{account}", promise_date, fallback_product)
             for account, promise_date, fallback_product in [
@@ -95,10 +99,10 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         )
         result = prepare_ptp_outputs(source, ("NO PAY", "PAID"), geo, reco, today=today)
         destinations = {
-            "NO PAY - FFUP - BEL": (["003"], today), "NO PAY - FFUP - Level 1": (["004", "005"], today),
-            "NO PAY - FFUP - R3": (["001"], past), "NO PAY - FFUP - Loans": (["007", "008"], past),
-            "NO PAY - BP - MINDANAO": (["002"], future),
-            "NO PAY - BP - Level 6": (["006"], future), "PAID - Level 1": (["004"], None),
+            "NO PAY - BP - BEL": (["003"], today), "NO PAY - BP - Level 1": (["004", "005"], today),
+            "NO PAY - BP - R3": (["001"], past), "NO PAY - BP - Loans": (["007", "008"], past),
+            "NO PAY - FFUP - MINDANAO": (["002"], future),
+            "NO PAY - FFUP - Level 6": (["006"], future), "PAID - Level 1": (["004"], None),
         }
         expected = {
             f"RECO PTP - {destination}_{channel}.csv": (accounts, promise_date)
@@ -123,7 +127,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         summary = result.summary[0]
         self.assertEqual(summary[UNASSIGNED_DESTINATION], 2)
         self.assertEqual(summary["Multiple placements"], 1)
-        self.assertEqual((summary["BP matched"], summary["FFUP matched"]), (2, 6))
+        self.assertEqual((summary["BP matched"], summary["FFUP matched"]), (6, 2))
         review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
         try:
             headers, *rows = review["NO PAY"].values
@@ -161,7 +165,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}
                 for destination in ("R3", "Level 6"):
-                    filename = f"RECO PTP - PTP - FFUP - {destination}_{channel}"
+                    filename = f"RECO PTP - PTP - BP - {destination}_{channel}"
                     csv_rows = csv.DictReader(StringIO(csv_zip.read(f"{filename}.csv").decode("utf-8-sig")))
                     for row in csv_rows:
                         account = row["primary_key"].strip()

@@ -34,6 +34,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
+PTP_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
 UNASSIGNED_DESTINATION = "No designated output"
@@ -297,7 +298,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
     counts = Counter(dict.fromkeys((*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK), 0))
     week_end = ptp_week_end(today)
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {
-        (date_group, destination): [] for date_group in ("", "BP", PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
+        (date_group, destination): [] for date_group in ("", PTP_DUE, PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
     }
     source_rows = sheet.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=column_count)
     last_saved_column = max(max(columns.values()), promise_column or 0) + 1
@@ -335,7 +336,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date
-                    date_group = "BP" if today < promise_date else PTP_FOLLOW_UP
+                    date_group = PTP_FOLLOW_UP if promise_date > today else PTP_DUE
                 groups[date_group, destination].append(record)
         placements = sorted({match.placement for match in matches})
         levels = [match.level for match in placements] if len(placements) == 1 else [
@@ -354,7 +355,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 cell.data_type = "s"
     return {
         "Worksheet": sheet.title, **counts,
-        "BP matched": sum(len(groups["BP", destination]) for destination in PTP_DESTINATIONS),
+        f"{PTP_DUE} matched": sum(len(groups[PTP_DUE, destination]) for destination in PTP_DESTINATIONS),
         f"{PTP_FOLLOW_UP} matched": sum(len(groups[PTP_FOLLOW_UP, destination]) for destination in PTP_DESTINATIONS),
     }, groups
 

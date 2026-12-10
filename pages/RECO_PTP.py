@@ -12,7 +12,7 @@ from automation import PTP_DATE_HEADER, XLSX_MIME, AutomationError, inspect_work
 from branding import render_bank_branding
 from exports import SOURCE_CMS_TAGGING_VERSION, build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
 from reco_ptp import (
-    AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, UNASSIGNED_DESTINATION,
+    AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_DUE, PTP_FOLLOW_UP, UNASSIGNED_DESTINATION,
     placement_database_sheets, prepare_ptp_outputs, ptp_agent_orders, ptp_week_end,
 )
 from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
@@ -107,8 +107,9 @@ def render_reco_ptp(inputs=None) -> None:
     except AutomationError as exc:
         st.error(str(exc))
         return
-    signature = (PTP_DESTINATIONS, PTP_FOLLOW_UP, PTP_DATE_HEADER, today, week_end, source_digest, selected_sheets,
-                 geo.digest, geo.sheets, reco.digest, reco.sheets, SOURCE_CMS_TAGGING_VERSION, tuple(agent_orders.items()))
+    signature = (PTP_DESTINATIONS, PTP_DUE, PTP_FOLLOW_UP, PTP_DATE_HEADER, today, week_end, source_digest,
+                 selected_sheets, geo.digest, geo.sheets, reco.digest, reco.sheets, SOURCE_CMS_TAGGING_VERSION,
+                 tuple(agent_orders.items()))
     if previous is not None and previous[0] == signature:
         result = previous[1]
     else:
@@ -134,7 +135,7 @@ def render_reco_ptp(inputs=None) -> None:
     if result.files:
         st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
-            f"BP covers dates after {today:%d %b %Y} through the cutoff. {PTP_FOLLOW_UP} covers today and earlier."
+            f"{PTP_FOLLOW_UP} covers dates after {today:%d %b %Y} through the cutoff. {PTP_DUE} covers today and earlier."
         )
         st.caption(
             "CHCode shows the agent code. When the lookup has no tag, Region 3 and Mindanao use the GEO roster "
