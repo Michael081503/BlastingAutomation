@@ -49,7 +49,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                 for file in result.files:
                     group = file.filename.split(" - ")[2]
                     for row in file.records:
-                        self.assertEqual(group, "FFUP" if row["PTPDate"] > today else "BP")
+                        self.assertEqual(group, "FFUP" if row["PTPDate"] >= today else "BP")
                 self.assertEqual(result.summary[0][AFTER_PTP_WEEK], len(promises) - len(included))
                 review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
                 try:
@@ -99,7 +99,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         )
         result = prepare_ptp_outputs(source, ("NO PAY", "PAID"), geo, reco, today=today)
         destinations = {
-            "NO PAY - BP - BEL": (["003"], today), "NO PAY - BP - Level 1": (["004", "005"], today),
+            "NO PAY - FFUP - BEL": (["003"], today), "NO PAY - FFUP - Level 1": (["004", "005"], today),
             "NO PAY - BP - R3": (["001"], past), "NO PAY - BP - Loans": (["007", "008"], past),
             "NO PAY - FFUP - MINDANAO": (["002"], future),
             "NO PAY - FFUP - Level 6": (["006"], future), "PAID - Level 1": (["004"], None),
@@ -127,7 +127,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         summary = result.summary[0]
         self.assertEqual(summary[UNASSIGNED_DESTINATION], 2)
         self.assertEqual(summary["Multiple placements"], 1)
-        self.assertEqual((summary["BP matched"], summary["FFUP matched"]), (6, 2))
+        self.assertEqual((summary["BP matched"], summary["FFUP matched"]), (3, 5))
         review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
         try:
             headers, *rows = review["NO PAY"].values
@@ -165,7 +165,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}
                 for destination in ("R3", "Level 6"):
-                    filename = f"RECO PTP - PTP - BP - {destination}_{channel}"
+                    filename = f"RECO PTP - PTP - FFUP - {destination}_{channel}"
                     csv_rows = csv.DictReader(StringIO(csv_zip.read(f"{filename}.csv").decode("utf-8-sig")))
                     for row in csv_rows:
                         account = row["primary_key"].strip()

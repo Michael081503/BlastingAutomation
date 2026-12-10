@@ -254,7 +254,7 @@ class ClearUploadPageTests(unittest.TestCase):
                                 for file in upcoming.files))
             self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
             self.assertTrue(any("CHCode shows the agent code" in message.value for message in app.caption))
-            self.assertTrue(any("FFUP covers dates after 02 Dec 2026 through the cutoff. BP covers today and earlier."
+            self.assertTrue(any("FFUP covers today through the cutoff. BP covers dates before today."
                                 in message.value for message in app.caption))
             self.assertEqual([file.filename for file in upcoming.files], [
                 "RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv",
@@ -264,9 +264,9 @@ class ClearUploadPageTests(unittest.TestCase):
             app.run(timeout=20)
             current = app.session_state["reco_ptp_result"][1]
             self.assertEqual((current.summary[0]["Matched"], current.summary[0]["BP matched"],
-                              current.summary[0]["FFUP matched"]), (1, 1, 0))
+                              current.summary[0]["FFUP matched"]), (1, 0, 1))
             self.assertEqual([file.filename for file in current.files],
-                             ["RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv"])
+                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
             self.assertEqual({call.kwargs["key"] for call in uploader.call_args_list},
                              {"source_upload", "template_upload", "reco_ptp_upload"})
 
