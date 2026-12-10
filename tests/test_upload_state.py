@@ -232,8 +232,10 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertFalse(app.exception)
             upcoming = app.session_state["reco_ptp_result"][1]
             self.assertEqual((upcoming.summary[0]["BP matched"], upcoming.summary[0]["FFUP matched"]), (1, 0))
-            self.assertTrue(all(file.headers[-1] == "PTP Date" and file.records[0]["PTP Date"] == date(2026, 12, 3)
+            self.assertTrue(all(file.headers[-1] == "PTPDate" and file.records[0]["PTPDate"] == date(2026, 12, 3)
                                 for file in upcoming.files))
+            self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
+            self.assertTrue(any("CHCode shows the agent code" in message.value for message in app.caption))
             self.assertEqual([file.filename for file in upcoming.files], [
                 "RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv",
             ])

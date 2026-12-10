@@ -2,10 +2,12 @@ import csv
 import unittest
 from datetime import date
 from io import BytesIO, StringIO
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
 
+from agent_cycle import AgentCycle
 from exports import build_csv_zip, build_excel_zip
 from reco_ptp import AFTER_PTP_WEEK, UNASSIGNED_DESTINATION, prepare_ptp_outputs
 
@@ -41,7 +43,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                 result = prepare_ptp_outputs(source, ("PTP",), geo, reco, today=today)
                 for channel in ("email", "viber"):
                     exported = [
-                        row["PTP Date"] for file in result.files if file.channel == channel for row in file.records
+                        row["PTPDate"] for file in result.files if file.channel == channel for row in file.records
                     ]
                     self.assertCountEqual(exported, included)
                 self.assertEqual(result.summary[0][AFTER_PTP_WEEK], len(promises) - len(included))
@@ -112,9 +114,10 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                     rows = list(reader)
                     self.assertCountEqual([row["primary_key"] for row in rows], [f"\t{account}" for account in accounts])
                     if promise_date:
-                        self.assertEqual({row["PTP Date"] for row in rows}, {promise_date.isoformat()})
+                        self.assertEqual(reader.fieldnames[-1], "PTPDate")
+                        self.assertEqual({row["PTPDate"] for row in rows}, {promise_date.isoformat()})
                     else:
-                        self.assertNotIn("PTP Date", reader.fieldnames)
+                        self.assertNotIn("PTPDate", reader.fieldnames)
         with ZipFile(BytesIO(build_excel_zip(result.files))) as archive:
             self.assertEqual(set(archive.namelist()), {f"{filename[:-4]}.xlsx" for filename in expected})
         summary = result.summary[0]
@@ -131,3 +134,48 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             self.assertEqual(statuses["011"], UNASSIGNED_DESTINATION)
         finally:
             review.close()
+
+    def test_geo_and_reco_export_lookup_tags_and_assign_untagged_accounts_in_both_formats(self):
+        today = date(2026, 12, 9)
+        headers = ("account", "card_no", "placement", "Area", "email", "phone_1")
+        geo = workbook_bytes(("OVERALL", (*headers, "CMS TAGGING", "TAG TO"), [
+            ("001", "C001", "Level 1", "R3", "geo1@example.com", "09171234567", "OTHER", "Vinoya, Rosalie"),
+            ("002", "C002", "Level 1", "R3", "geo2@example.com", "09171234567", None, " "),
+        ]))
+        reco = workbook_bytes(("OVERALL", (*headers, "CHCode"), [
+            ("003", "C003", "Level 6", None, "reco3@example.com", "09171234567", "  EXISTING  "),
+            ("004", "C004", "Level 6", None, "reco4@example.com", "09171234567", None),
+        ]))
+        source = workbook_bytes(("PTP", ("account", "PTP Date"), [(f"00{number}", today) for number in range(1, 5)]))
+        cycle = AgentCycle(today, ("ROSVINOYA", "JBATALLER", "APMAMARIL"))
+        availability = {"days": {today.isoformat(): {"geo_reco": ["JBATALLER", "APMAMARIL"]}}}
+        with patch("reco_ptp.load_cycle", return_value=cycle), \
+                patch("agent_availability._read_settings", return_value=availability):
+            result = prepare_ptp_outputs(source, ("PTP",), geo, reco, today=today)
+
+        expected = {
+            "001": ("C001", "ROSVINOYA", ""), "002": ("C002", "APMAMARIL", "Andrea Mamaril"),
+            "003": ("C003", "EXISTING", ""), "004": ("C004", "JBATALLER", "Jenayrine Bataller"),
+        }
+        with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:
+            for channel in ("Email", "Viber"):
+                csv_assignments, excel_assignments = {}, {}
+                for destination in ("R3", "Level 6"):
+                    filename = f"RECO PTP - PTP - FFUP - {destination}_{channel}"
+                    csv_rows = csv.DictReader(StringIO(csv_zip.read(f"{filename}.csv").decode("utf-8-sig")))
+                    for row in csv_rows:
+                        account = row["primary_key"].strip()
+                        csv_assignments[account] = row["Terms"].strip(), row["CHCode"], row["Monthly"]
+                        self.assertEqual(row["PTPDate"], today.isoformat())
+                    workbook = load_workbook(BytesIO(excel_zip.read(f"{filename}.xlsx")), read_only=True)
+                    try:
+                        columns, *rows = workbook.active.values
+                        self.assertEqual(columns[-1], "PTPDate")
+                        for values in rows:
+                            row = dict(zip(columns, values))
+                            excel_assignments[row["primary_key"]] = row["Terms"], row["CHCode"], row["Monthly"] or ""
+                            self.assertEqual(row["PTPDate"].date(), today)
+                    finally:
+                        workbook.close()
+                self.assertEqual(csv_assignments, expected)
+                self.assertEqual(excel_assignments, expected)

@@ -13,12 +13,15 @@ from openpyxl.utils import get_column_letter
 from openpyxl.worksheet.cell_range import CellRange
 from openpyxl.worksheet.table import TableColumn
 
+from agent_availability import available_agents
+from agent_cycle import cycle_agents, load_cycle
 from automation import (
     DEFAULT_TEMPLATE_HEADERS, PTP_DATE_HEADER, AutomationError, _csv_header, _identifier, _is_blank, _load,
     create_default_csv_template, normalize_header, normalize_product, source_column_positions,
 )
 from autostat import _account_precision_risk, account_number_text
 from email_validation import validated_email
+from export_config import GEO_AGENTS
 from exports import ExportFile, _level, build_sheet_exports, export_filename, source_account_counts, validate_source_exports
 from folder_output import MANILA_TIMEZONE
 from inbound_reply import reply_day
@@ -68,6 +71,13 @@ def ptp_week_end(today: date) -> date:
     return today + timedelta(days=6 - today.weekday())
 
 
+def ptp_agent_orders(today: date) -> dict[str, tuple[tuple[str, str], ...]]:
+    geo = available_agents("geo_reco", today, GEO_AGENTS)
+    available_codes = {code for _, code in geo}
+    reco = tuple(agent for agent in cycle_agents(load_cycle(), today) if agent[1] in available_codes)
+    return {"GEO": geo, "RECO": reco}
+
+
 def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None:
     for number, row in enumerate(sheet.iter_rows(max_row=50, values_only=True), 1):
         columns = source_column_positions(row)
@@ -75,6 +85,10 @@ def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None
             continue
         if database:
             if {"AREA", "level", "product"}.intersection(columns):
+                if "cms_tagging" not in columns:
+                    tag_columns = [index for index, value in enumerate(row) if normalize_header(value) == "chcode"]
+                    if len(tag_columns) == 1:
+                        columns["cms_tagging"] = tag_columns[0]
                 return number, columns
         else:
             return number, {field: position for field, position in columns.items()
@@ -213,6 +227,12 @@ def _matched_product(match: DatabaseAccount, source_product: Any) -> Any:
 def _campaign_record(matches: list[DatabaseAccount], source_ids: dict[str, str], source_product: Any) -> dict[str, Any]:
     record = dict(matches[0].fields)
     record["product"] = _matched_product(matches[0], source_product)
+    record.pop("cms_tagging", None)
+    for match in matches:
+        tag = match.fields.get("cms_tagging")
+        if not _is_blank(tag):
+            record["cms_tagging"] = str(tag).strip()
+            break
     for field in IDENTIFIER_FIELDS:
         record[field] = source_ids.get(field) or next((match.fields[field] for match in matches if match.fields.get(field)), None)
     for field, validate in (("email", validated_email), ("phone", first_valid_phone)):
@@ -342,9 +362,12 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
 def prepare_ptp_outputs(
     source: bytes, selected_sheets: tuple[str, ...], geo: bytes, reco: bytes,
     *, database_sheets: dict[str, tuple[str, ...]] | None = None, today: date | None = None,
+    agent_orders: dict[str, tuple[tuple[str, str], ...]] | None = None,
 ) -> PTPResult:
     """Build campaigns by worksheet, promise date group, and matched destination."""
     today = today if today is not None else datetime.now(MANILA_TIMEZONE).date()
+    if agent_orders is None:
+        agent_orders = ptp_agent_orders(today)
     by_account: dict[str, set[DatabaseAccount]] = defaultdict(set)
     by_card: dict[str, set[DatabaseAccount]] = defaultdict(set)
     for label, data in (("GEO", geo), ("RECO", reco)):
@@ -382,6 +405,7 @@ def prepare_ptp_outputs(
                     campaign = build_sheet_exports(
                         template, records, "", 1, base_name=base_name, label=output_name,
                         template_extension=".csv", encoding="utf-8-sig",
+                        agents=agent_orders["GEO" if destination in AREA_DESTINATIONS.values() else "RECO"],
                     )
                     validate_source_exports(campaign.files, source_account_counts(records), source_sheet=name)
                     channel_counts.update({file.channel: file.count for file in campaign.files})

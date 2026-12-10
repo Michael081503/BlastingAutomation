@@ -75,7 +75,7 @@ GEO_FIXED_AGENTS_VERSION = 1
 GEO_AGENT_AVAILABILITY_VERSION = 1
 RECO_DOCLASS_VERSION = 1
 SOURCE_MEMBERSHIP_VERSION = 1
-SOURCE_CMS_TAGGING_VERSION = 2
+SOURCE_CMS_TAGGING_VERSION = 3
 NEW_ENDO_COMBINED_OUTPUT_VERSION = 1
 NEW_ENDO_GROUP_LABELS = {
     "cards_level_1": "NEW ENDO / CARDS / Level 1",
@@ -341,10 +341,15 @@ def reco_doclass(filename: str) -> str:
 
 def _source_agent_tags() -> dict[str, str]:
     tags = {}
-    for name, code in NEW_ENDO_AGENT_CODES.items():
-        surname, _, given_names = name.partition(",")
+    roster = (*NEW_ENDO_AGENT_CODES.items(), *GEO_AGENTS)
+    for name, code in roster:
+        if "," in name:
+            surname, given_names = name.split(",", 1)
+        else:
+            given_names, _, surname = name.rpartition(" ")
         given_first = f"{given_names.strip()} {surname}"
-        for tag in (name, given_first, code, f"{name} {code}", f"{given_first} {code}"):
+        surname_first = f"{surname} {given_names.strip()}"
+        for tag in (given_first, surname_first, code, f"{given_first} {code}", f"{surname_first} {code}"):
             tags[normalize_header(tag)] = code
     return tags
 

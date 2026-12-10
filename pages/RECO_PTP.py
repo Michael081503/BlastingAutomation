@@ -8,12 +8,12 @@ from pathlib import Path
 import streamlit as st
 
 import agent_cycle_page
-from automation import XLSX_MIME, AutomationError, inspect_workbook
+from automation import PTP_DATE_HEADER, XLSX_MIME, AutomationError, inspect_workbook
 from branding import render_bank_branding
-from exports import build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
+from exports import SOURCE_CMS_TAGGING_VERSION, build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
 from reco_ptp import (
     AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, UNASSIGNED_DESTINATION,
-    placement_database_sheets, prepare_ptp_outputs, ptp_week_end,
+    placement_database_sheets, prepare_ptp_outputs, ptp_agent_orders, ptp_week_end,
 )
 from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 
@@ -102,8 +102,13 @@ def render_reco_ptp(inputs=None) -> None:
     geo, reco = databases["GEO"], databases["RECO"]
     today = agent_cycle_page.manila_today()
     week_end = ptp_week_end(today)
-    signature = (PTP_DESTINATIONS, PTP_FOLLOW_UP, today, week_end, source_digest, selected_sheets,
-                 geo.digest, geo.sheets, reco.digest, reco.sheets)
+    try:
+        agent_orders = ptp_agent_orders(today)
+    except AutomationError as exc:
+        st.error(str(exc))
+        return
+    signature = (PTP_DESTINATIONS, PTP_FOLLOW_UP, PTP_DATE_HEADER, today, week_end, source_digest, selected_sheets,
+                 geo.digest, geo.sheets, reco.digest, reco.sheets, SOURCE_CMS_TAGGING_VERSION, tuple(agent_orders.items()))
     if previous is not None and previous[0] == signature:
         result = previous[1]
     else:
@@ -111,7 +116,7 @@ def render_reco_ptp(inputs=None) -> None:
             with st.spinner("Looking up placements and preparing campaign files…"):
                 result = prepare_ptp_outputs(
                     data, selected_sheets, geo.data, reco.data, database_sheets={"GEO": geo.sheets, "RECO": reco.sheets},
-                    today=today,
+                    today=today, agent_orders=agent_orders,
                 )
         except AutomationError as exc:
             st.error(str(exc))
@@ -130,6 +135,10 @@ def render_reco_ptp(inputs=None) -> None:
         st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
             f"BP covers dates after {today:%d %b %Y} through the cutoff. {PTP_FOLLOW_UP} covers today and earlier."
+        )
+        st.caption(
+            "CHCode shows the agent code. When the lookup has no tag, Region 3 and Mindanao use the GEO roster "
+            "in its fixed order. Other destinations use the daily RECO cycle."
         )
         output_format = st.selectbox("Output files", ("CSV (.csv)", "Excel (.xlsx)"), key="reco_ptp_output_format")
         excel = output_format == "Excel (.xlsx)"
