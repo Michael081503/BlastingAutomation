@@ -59,39 +59,54 @@ class ClearUploadStateTests(unittest.TestCase):
 
 
 class ClearUploadPageTests(unittest.TestCase):
-    def assert_dashboard_charts(self, app, totals, *, breakdown=True):
+    def assert_dashboard_summary(self, app, totals, *, breakdown=True):
         specs = [json.loads(chart.proto.spec) for chart in app.get("arrow_vega_lite_chart")]
-        self.assertEqual([spec["mark"]["type"] for spec in specs], ["arc", "bar"] if breakdown else ["arc"])
-        self.assertEqual(specs[0]["encoding"]["color"]["scale"]["domain"],
-                         [f"{channel}  {count:,}" for channel, count in zip(("Email", "Viber"), totals)])
+        self.assertEqual([spec["mark"]["type"] for spec in specs], ["bar"] if breakdown else [])
+        metrics = {metric.label: metric.value for metric in app.metric}
+        self.assertEqual(metrics["Email accounts"], f"{totals[0]:,}")
+        self.assertEqual(metrics["Viber accounts"], f"{totals[1]:,}")
+        table = app.dataframe[-1].value
+        self.assertEqual(metrics["Placements"], f"{(table['Placement'] != 'Unspecified').sum():,}")
         if breakdown:
-            self.assertEqual(specs[1]["encoding"]["yOffset"]["field"], "Channel")
-        self.assertIn("Exact counts", [expander.label for expander in app.expander])
+            self.assertEqual(specs[0]["encoding"]["yOffset"]["field"], "Channel")
+            self.assertEqual(specs[0]["encoding"]["y"]["field"], "Placement")
+            self.assertEqual(specs[0]["encoding"]["color"]["scale"]["domain"], ["Email", "Viber"])
+        self.assertEqual(list(table.columns), ["Placement", "Email", "Viber"])
 
     def test_direct_dashboard_link_renders_shared_source_uploader(self):
         with patch.object(PagesManager, "uses_pages_directory", True):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
 
         self.assertFalse(app.exception)
-        self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
+        self.assertEqual([title.value for title in app.title], ["Blast dashboard"])
         self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")],
-                         ["Source workbook", "Blast CSV files"])
+                         ["Blast CSV files", "Source workbook"])
         self.assertFalse(app.get("arrow_vega_lite_chart"))
 
     def test_dashboard_accepts_blast_csv_and_counts_its_contacts_and_placements(self):
         csv_key = "dashboard_source_csv_upload"
-        uploads = {csv_key: [
-            Upload("GEO R3_Email.csv", (
+        blast_files = [
+            Upload("CS AMNESTY GEO CARDS - L1_R3_Email.csv", (
                 "Email;Phone;Level;AREA;FullName\n"
-                "one@example.com;;L1;R3;José\n"
+                "one@example.com;09171234567;L1;R3;José\n"
                 "invalid;;L1;Region 3;Client\n"
             ).encode("cp1252")),
+            Upload("GEO NEGA CARDS - R3_Viber.csv", b"email,phone,Level,AREA\n,\t9171234567,Level 6,\n"),
             Upload("RECO.csv", (
                 "debtor_email,Phone (01),placement,Area\n"
                 "two@example.com,+63 917 123 4567,6,Mindanao\n"
-                ",09181234567,Level 6,mindanao\n"
+                ",09181234567,Level 1,mindanao\n"
             ).encode("utf-8-sig")),
-        ]}
+            Upload("Loans_Viber.csv", b"Email,Phone,Level\n,09191234567,Level 5\n"),
+            Upload("CS AMNESTY NEGA CARDS - L1_Email.csv", b"Email\nthree@example.com\n"),
+            Upload("RECO PTP - NO PAY - BP - Level 1_Viber.csv", b"Phone,Level\n09171234567,Level 4\n"),
+            Upload("Regular blast_Viber.csv", b"Phone,doclass\n09171234567,SBC Cards L6\n"),
+            Upload("RECO NEGA BEL - PL_Email.csv", b"Email,Level\nfour@example.com,L6\n"),
+            Upload("CS AMNESTY_Email.csv", b"Email,Placement\nfive@example.com,CS AMNESTY\n"),
+        ]
+        uploads = {csv_key: blast_files, "source_upload": [Upload("Source.xlsx", workbook_bytes(
+            ["account", "email", "placement"], ["007", "seven@example.com", "Level 7"],
+        ))]}
         file_uploader = st.file_uploader
 
         def upload_file(label, **kwargs):
@@ -103,20 +118,45 @@ class ClearUploadPageTests(unittest.TestCase):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
-            self.assertEqual(app.main.get("file_uploader")[1].proto.type, [".csv"])
-            self.assert_dashboard_charts(app, (1, 0))
-            bar_spec = json.loads(app.get("arrow_vega_lite_chart")[1].proto.spec)
-            self.assertEqual(bar_spec["encoding"]["x"]["axis"]["values"], [0, 1])
-            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
-                {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 0},
-            ])
-            self.assertEqual([widget.label for widget in app.selectbox], ["File to summarize"])
+            self.assertEqual(app.main.get("file_uploader")[0].proto.type, [".csv"])
+            self.assert_dashboard_summary(app, (5, 6))
+            combined_rows = [
+                {"Placement": "Mindanao", "Email": 1, "Viber": 2},
+                {"Placement": "R3", "Email": 1, "Viber": 1},
+                {"Placement": "L1", "Email": 1, "Viber": 1},
+                {"Placement": "L6", "Email": 0, "Viber": 1},
+                {"Placement": "BEL", "Email": 1, "Viber": 0},
+                {"Placement": "Loans", "Email": 0, "Viber": 1},
+                {"Placement": "Unspecified", "Email": 1, "Viber": 0},
+            ]
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), combined_rows)
+            self.assertEqual(app.selectbox[0].label, "Files to summarize")
+            self.assertEqual(app.selectbox[0].options[0], "All blast CSV files (9)")
 
             app.selectbox[0].set_value(1).run(timeout=20)
-            self.assert_dashboard_charts(app, (1, 2))
+            self.assert_dashboard_summary(app, (1, 0))
+            bar_spec = json.loads(app.get("arrow_vega_lite_chart")[0].proto.spec)
+            self.assertEqual(bar_spec["encoding"]["x"]["axis"]["values"], [0, 1])
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
-                {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 2},
+                {"Placement": "R3", "Email": 1, "Viber": 0},
             ])
+
+            app.selectbox[0].set_value(0).run(timeout=20)
+            self.assert_dashboard_summary(app, (1, 0))
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
+                {"Placement": "L7", "Email": 1, "Viber": 0},
+            ])
+
+            app.selectbox[0].set_value(-1).run(timeout=20)
+            self.assert_dashboard_summary(app, (5, 6))
+
+            uploads[csv_key] = [*blast_files[1:], Upload("Bad.csv", b"Email,Phone\n\"unfinished")]
+            app.run(timeout=20)
+            self.assert_dashboard_summary(app, (4, 6))
+            self.assertFalse(app.error)
+            self.assertIn("Skipped Bad.csv", app.warning[0].value)
+            self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"),
+                             [combined_rows[0], {**combined_rows[1], "Email": 0}, *combined_rows[2:]])
 
             uploads[csv_key] = [Upload("RECO.csv", b"Email,Phone\n\"unfinished")]
             app.run(timeout=20)
@@ -171,15 +211,15 @@ class ClearUploadPageTests(unittest.TestCase):
 
             app.switch_page("pages/DASHBOARD.py").run(timeout=20)
             self.assertFalse(app.exception)
-            self.assertEqual(app.main.get("file_uploader")[0].proto.id, source_id)
-            self.assert_dashboard_charts(app, totals)
+            self.assertEqual(app.main.get("file_uploader")[1].proto.id, source_id)
+            self.assert_dashboard_summary(app, totals)
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
-                {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 1},
-                {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 1},
+                {"Placement": "Mindanao", "Email": 1, "Viber": 1},
+                {"Placement": "R3", "Email": 1, "Viber": 1},
             ])
 
             app.selectbox[0].set_value("OTHER").run(timeout=20)
-            self.assert_dashboard_charts(app, (0, 1), breakdown=False)
+            self.assert_dashboard_summary(app, (0, 1), breakdown=False)
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Placement": "Unspecified", "Email": 0, "Viber": 1},
             ])
@@ -188,9 +228,9 @@ class ClearUploadPageTests(unittest.TestCase):
                 ["account", "email", "placement"], ["006", "six@example.com", "Level 6"],
             ))]
             app.run(timeout=20)
-            self.assert_dashboard_charts(app, (1, 0))
+            self.assert_dashboard_summary(app, (1, 0))
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
-                {"Placement": "Level 6", "Email": 1, "Viber": 0},
+                {"Placement": "L6", "Email": 1, "Viber": 0},
             ])
 
             app.button(key="clear_all_files").click().run(timeout=20)

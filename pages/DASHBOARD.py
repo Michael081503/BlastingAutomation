@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import re
 from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from hashlib import sha256
 from io import StringIO
 from itertools import islice
@@ -12,6 +13,7 @@ from pathlib import Path
 
 import altair as alt
 import streamlit as st
+from streamlit.delta_generator import DeltaGenerator
 
 from automation import (
     MAPPING_VERSION, WORKBOOK_READER_VERSION, AutomationError, assignment_scheme_level,
@@ -19,13 +21,18 @@ from automation import (
 )
 from autostat import _contact_kind
 from email_validation import validated_email
+from export_config import CHANNEL_SUFFIXES, NEW_ENDO_OUTPUT_FILENAMES
+from exports import GEO_LOAN_PRODUCTS
 from inbound_reply import inbound_csv_delimiter
 from phone_validation import first_valid_phone
 from upload_state import GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 
 
 CHANNELS = ("Email", "Viber")
-CHANNEL_COLORS = ("#62D8B5", "#BCA7FA")
+CHANNEL_COLORS = ("#63D6B0", "#A8B9F4")
+ALL_CSV_FILES = -1
+UNSPECIFIED_PLACEMENT = "Unspecified"
+REGIONAL_PLACEMENTS = {"Mindanao", "R3"}
 
 
 def read_blast_csv(data: bytes) -> Iterator[dict]:
@@ -54,7 +61,10 @@ def read_blast_csv(data: bytes) -> Iterator[dict]:
         else:
             raise AutomationError("No Email or Phone column was found in the CSV.")
 
-        fields = {key: positions[key] for key in ("AREA", "level") if key in positions}
+        fields = {key: positions[key] for key in ("AREA", "level", "product") if key in positions}
+        doclass = next((index for index, label in enumerate(header) if normalize_header(label) == "doclass"), None)
+        if doclass is not None:
+            fields["doclass"] = doclass
         for row in rows:
             values = {key: row[index] for key, index in fields.items() if index < len(row)}
             email = next((address for index in emails if index < len(row) and (address := validated_email(row[index]))), None)
@@ -65,103 +75,215 @@ def read_blast_csv(data: bytes) -> Iterator[dict]:
         raise AutomationError("The CSV contains an incomplete or invalid quoted field.") from error
 
 
-def placement_counts(records: Iterable[dict]) -> list[dict]:
-    """Count the mapped source rows eligible for each channel in each placement and area."""
+def placement_label(value, *, numeric_level: bool = False) -> str:
+    """Recognize a placement in a source field, export name, or campaign class."""
+    label = re.sub(r"[_-]+", " ", str(value if value is not None else "")).strip().casefold()
+    regions = {
+        placement for pattern, placement in ((r"\bmindanao\b", "Mindanao"), (r"\b(?:region|r)\s*3\b", "R3"))
+        if re.search(pattern, label)
+    }
+    if regions:
+        return next(iter(regions)) if len(regions) == 1 else ""
+    if re.search(r"\bbel\b", label) or normalize_header(label) == normalize_header(NEW_ENDO_OUTPUT_FILENAMES["bel"]):
+        return "BEL"
+    if re.search(r"\bloans?\b", label) or normalize_header(label) in GEO_LOAN_PRODUCTS:
+        return "Loans"
+    level = assignment_scheme_level(label).casefold()
+    pattern = r"(?:level\s*)?(\d+)(?:\.0+)?" if numeric_level else r"level\s*(\d+)"
+    match = re.fullmatch(pattern, level)
+    return f"L{int(match[1])}" if match and int(match[1]) > 0 else ""
+
+
+def placement_counts(records: Iterable[dict], destination: str = "", channel: str = "") -> list[dict]:
+    """Count each row in its blast placement and channel."""
     groups = {}
     for record in records:
-        area = " ".join(str(record.get("AREA") or "").split())
-        area = {"r3": "Region 3", "region3": "Region 3", "mindanao": "Mindanao"}.get(normalize_header(area), area)
-        level = record.get("level")
-        placement = " ".join(str(assignment_scheme_level(level) if level is not None else "").split())
-        number = re.fullmatch(r"(\d+)(?:\.0+)?", placement)
-        if number:
-            placement = f"Level {int(number[1])}"
-        group = groups.setdefault(
-            (area.casefold(), placement.casefold()),
-            {"Area": area, "Placement": placement, "Email": 0, "Viber": 0},
+        email = channel != "viber" and record["email"] is not None
+        viber = channel != "email" and record["phone"] is not None
+        if not (email or viber):
+            continue
+        area = placement_label(record.get("AREA"))
+        doclass = placement_label(record.get("doclass"))
+        placement = (
+            (area if area in REGIONAL_PLACEMENTS else "")
+            or (doclass if doclass in REGIONAL_PLACEMENTS else "")
+            or destination
+            or placement_label(record.get("product"))
+            or placement_label(record.get("level"), numeric_level=True)
+            or doclass
+            or UNSPECIFIED_PLACEMENT
         )
-        group["Email"] += record["email"] is not None
-        group["Viber"] += record["phone"] is not None
-    return [groups[key] for key in sorted(groups)]
+        group = groups.setdefault(placement, {"Placement": placement, "Email": 0, "Viber": 0})
+        group["Email"] += email
+        group["Viber"] += viber
+    return sorted(groups.values(), key=placement_sort_key)
 
 
-def render_contact_charts(counts: list[dict], fields: list[str]) -> None:
-    totals = {channel: sum(row[channel] for row in counts) for channel in CHANNELS}
-    total_contacts = sum(totals.values())
-    mix = [
-        {"Channel": channel, "Accounts": total, "Share": total / total_contacts, "Legend": f"{channel}  {total:,}"}
-        for channel, total in totals.items()
-    ]
-    donut = alt.Chart(alt.Data(values=mix)).mark_arc(innerRadius=53, outerRadius=84, padAngle=0.04).encode(
-        theta=alt.Theta("Accounts:Q"),
-        color=alt.Color(
-            "Legend:N",
-            scale=alt.Scale(domain=[row["Legend"] for row in mix], range=list(CHANNEL_COLORS)),
-            legend=alt.Legend(title=None, orient="bottom", columns=2, symbolType="circle", labelLimit=140),
-        ),
-        tooltip=["Channel:N", alt.Tooltip("Accounts:Q", format=",d"), alt.Tooltip("Share:Q", format=".1%")],
-    ).properties(height=252)
+def placement_sort_key(row: dict) -> tuple[int, int, str]:
+    placement = row["Placement"]
+    level = re.fullmatch(r"L(\d+)", placement)
+    if level:
+        return 1, int(level[1]), placement
+    return (0 if placement in REGIONAL_PLACEMENTS else 2), 0, placement
 
-    panels = st.columns([1, 2], gap="medium") if fields else [st.container()]
-    panels[0].subheader("Channel mix")
-    panels[0].altair_chart(donut, width="stretch")
-    if not fields:
-        return
 
-    values = [{"Group": " · ".join(row[field] for field in fields), **row} for row in counts]
+def csv_placement_counts(sources: list[tuple[str, bytes]]) -> tuple[list[dict], list[str]]:
+    """Combine channel counts by placement across all selected blast files."""
+    groups = {}
+    errors = []
+    for filename, data in sources:
+        stem = Path(filename).stem
+        channel = next((key for key, suffix in CHANNEL_SUFFIXES.items()
+                        if suffix and stem.casefold().endswith(suffix.casefold())), "")
+        if channel:
+            stem = stem[:-len(CHANNEL_SUFFIXES[channel])]
+        try:
+            counts = placement_counts(read_blast_csv(data), placement_label(stem), channel)
+        except AutomationError as error:
+            errors.append(f"{filename}: {error}")
+            continue
+        for row in counts:
+            group = groups.setdefault(row["Placement"], {**row, "Email": 0, "Viber": 0})
+            for channel_name in CHANNELS:
+                group[channel_name] += row[channel_name]
+    return sorted(groups.values(), key=placement_sort_key), errors
+
+
+def render_placement_chart(counts: list[dict]) -> None:
     largest_group_count = max(row[channel] for row in counts for channel in CHANNELS)
     count_axis = alt.Axis(
-        format=",d", tickCount=6,
+        format=",d", tickMinStep=1, tickCount=5, grid=True, labelPadding=8,
         values=list(range(largest_group_count + 1)) if largest_group_count < 6 else alt.Undefined,
     )
-    bars = alt.Chart(alt.Data(values=values)).transform_fold(list(CHANNELS), as_=["Channel", "Accounts"]).mark_bar(
-        cornerRadiusEnd=3,
-    ).encode(
-        x=alt.X("Accounts:Q", axis=count_axis),
-        y=alt.Y("Group:N", title=None, sort=None, axis=alt.Axis(labelLimit=190)),
-        yOffset=alt.YOffset("Channel:N", sort=list(CHANNELS)),
-        color=alt.Color("Channel:N", scale=alt.Scale(domain=list(CHANNELS), range=list(CHANNEL_COLORS)), legend=None),
-        tooltip=[*(f"{field}:N" for field in fields), "Channel:N", alt.Tooltip("Accounts:Q", format=",d")],
-    ).properties(height=max(252, 56 * len(values) + 36))
-    panels[1].subheader(f"Accounts by {' and '.join(field.lower() for field in fields)}")
-    panels[1].altair_chart(bars, width="stretch")
-
-
-def render_blast_dashboard() -> None:
-    workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
-    csv_uploads = st.file_uploader(
-        "Blast CSV files", type=["csv"], accept_multiple_files=True, key=upload_widget_key("dashboard_source_csv_upload"),
+    bars = (
+        alt.Chart(alt.Data(values=counts))
+        .transform_fold(list(CHANNELS), as_=["Channel", "Accounts"])
+        .mark_bar(cornerRadiusEnd=3, size=11)
+        .encode(
+            x=alt.X("Accounts:Q", title=None, axis=count_axis),
+            y=alt.Y(
+                "Placement:N", title=None, sort=[row["Placement"] for row in counts],
+                axis=alt.Axis(labelLimit=110, labelPadding=10),
+                scale=alt.Scale(paddingInner=0.2),
+            ),
+            yOffset=alt.YOffset("Channel:N", sort=list(CHANNELS)),
+            color=alt.Color(
+                "Channel:N", scale=alt.Scale(domain=list(CHANNELS), range=list(CHANNEL_COLORS)),
+                legend=alt.Legend(title=None, orient="top", direction="horizontal", symbolType="square"),
+            ),
+            tooltip=["Placement:N", "Channel:N", alt.Tooltip("Accounts:Q", format=",d")],
+        )
+        .properties(height=max(128, 40 * len(counts) + 20))
+        .configure(background="transparent", font="system-ui")
+        .configure_view(stroke=None)
+        .configure_axis(labelColor="#BDCFC9", labelFontSize=12, domain=False, ticks=False, gridColor="#2E413D")
+        .configure_legend(labelColor="#EDF5F1", labelFontSize=12, symbolSize=88, columnPadding=16)
     )
-    sources = list(workbooks)
-    sources.extend((upload.name, upload.getvalue()) for upload in csv_uploads or ())
+    st.altair_chart(bars, theme=None, width="stretch")
+
+
+def render_placement_summary(counts: list[dict]) -> None:
+    placements = sum(row["Placement"] != UNSPECIFIED_PLACEMENT for row in counts)
+    with st.container(key="blast_dashboard_metrics"):
+        placements_col, email_col, viber_col = st.columns(3, gap="small")
+        placements_col.metric("Placements", f"{placements:,}")
+        email_col.metric("Email accounts", f"{sum(row['Email'] for row in counts):,}")
+        viber_col.metric("Viber accounts", f"{sum(row['Viber'] for row in counts):,}")
+
+    with st.container(key="blast_dashboard_results"):
+        if placements:
+            chart_col, table_col = st.columns([3, 2], gap="medium")
+            with chart_col, st.container(key="blast_dashboard_chart", border=True):
+                st.subheader("Accounts by placement", anchor=False)
+                render_placement_chart(counts)
+        else:
+            table_col = st.container()
+
+        with table_col, st.container(key="blast_dashboard_table", border=True):
+            st.subheader("Placement totals", anchor=False)
+            st.dataframe(
+                counts, hide_index=True, width="stretch", row_height=36,
+                column_config={channel: st.column_config.NumberColumn(format="localized") for channel in CHANNELS},
+            )
+            if any(row["Placement"] == UNSPECIFIED_PLACEMENT for row in counts):
+                st.caption("Unspecified accounts have no recognizable placement in the selected files.")
+
+
+@contextmanager
+def dashboard_source_panel() -> Iterator[None]:
+    st.title("Blast dashboard", anchor=False)
+    csv_key = upload_widget_key("dashboard_source_csv_upload")
+    has_files = st.session_state.get(GEO_RECO_WORKBOOKS_KEY) or st.session_state.get(csv_key)
+    with st.container(key="blast_dashboard_sources"), st.expander(
+        "Data sources", expanded=not has_files, icon=":material/folder_open:",
+    ):
+        yield
+
+
+def render_blast_dashboard(csv_column: DeltaGenerator) -> None:
+    with csv_column:
+        csv_uploads = st.file_uploader(
+            "Blast CSV files", type=["csv"], accept_multiple_files=True,
+            key=upload_widget_key("dashboard_source_csv_upload"),
+        )
+
+    workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
+    csv_sources = [(upload.name, upload.getvalue()) for upload in csv_uploads or ()]
+    sources = [*workbooks, *csv_sources]
     if not sources:
         st.session_state.pop("blast_dashboard_counts", None)
-        st.info("Upload a workbook or blast CSV to see its Email and Viber counts.")
+        st.info("Upload your blast CSV files together to see Email and Viber counts by placement.", icon=":material/bar_chart:")
         return
 
     prepared = st.session_state.get("result") or {}
     prepared_digest = prepared.get("source_sha256")
-    source_index = 0
+    options = list(range(len(sources)))
     if len(sources) > 1:
-        default_source = len(workbooks) if csv_uploads else next(
-            (index for index, (_, data) in enumerate(workbooks)
-             if prepared_digest and data is not None and sha256(data).hexdigest() == prepared_digest),
-            0,
-        )
-        source_index = st.selectbox(
-            "File to summarize", range(len(sources)), index=default_source,
-            format_func=lambda index: sources[index][0], key=f"dashboard_source_file_{len(workbooks)}_{len(sources)}",
-        )
-    filename, data = sources[source_index]
-    if data is None:
-        return  # The shared uploader prompts for the workbook password.
-
-    digest = sha256(data).hexdigest()
-    is_csv = Path(filename).suffix.casefold() == ".csv"
-    try:
-        if is_csv:
-            signature = ("csv", digest, MAPPING_VERSION)
+        if len(csv_sources) > 1:
+            options.insert(0, ALL_CSV_FILES)
+            default_source = ALL_CSV_FILES
+        elif csv_sources:
+            default_source = len(workbooks)
         else:
+            default_source = next(
+                (index for index, (_, data) in enumerate(workbooks)
+                 if prepared_digest and data is not None and sha256(data).hexdigest() == prepared_digest), 0,
+            )
+        scope = sha256(repr(tuple(name for name, _ in sources)).encode()).hexdigest()
+        source_index = st.selectbox(
+            "Files to summarize", options, index=options.index(default_source),
+            format_func=lambda index: (
+                f"All blast CSV files ({len(csv_sources)})" if index == ALL_CSV_FILES else sources[index][0]
+            ),
+            key=f"dashboard_source_scope_{scope}", width=440,
+        )
+    else:
+        source_index = 0
+
+    cached = st.session_state.get("blast_dashboard_counts")
+    if source_index == ALL_CSV_FILES or source_index >= len(workbooks):
+        selected_csvs = csv_sources if source_index == ALL_CSV_FILES else [sources[source_index]]
+        signature = ("blast-csv-placement", MAPPING_VERSION,
+                     tuple((filename, sha256(data).hexdigest()) for filename, data in selected_csvs))
+        if cached is None or cached[0] != signature:
+            with st.spinner("Counting blast accounts…"):
+                counts, errors = csv_placement_counts(selected_csvs)
+            cached = (signature, counts, errors)
+            st.session_state["blast_dashboard_counts"] = cached
+        counts, errors = cached[1:]
+        for error in errors:
+            if counts:
+                st.warning(f"Skipped {error}")
+            else:
+                st.error(error)
+        if errors and not counts:
+            return
+    else:
+        filename, data = workbooks[source_index]
+        if data is None:
+            return  # The shared uploader prompts for the workbook password.
+        digest = sha256(data).hexdigest()
+        try:
             sheets = inspect_workbook(data)
             sheets_by_name = {sheet.name: sheet for sheet in sheets}
             sheet_names = list(sheets_by_name)
@@ -169,43 +291,29 @@ def render_blast_dashboard() -> None:
             default = prepared_sheet if prepared_sheet in sheets_by_name else default_source_sheet(sheets)
             sheet_name = st.selectbox(
                 "Source sheet", sheet_names, index=sheet_names.index(default),
-                key=f"dashboard_source_sheet_{digest}",
+                key=f"dashboard_source_sheet_{digest}", width=440,
             )
             layouts = st.session_state.get(GEO_RECO_SHEET_LAYOUTS_KEY, {})
             header, source_columns = layouts.get((digest, sheet_name), (sheets_by_name[sheet_name].header_row, None))
-            signature = ("xlsx", digest, sheet_name, header,
+            signature = ("xlsx-placement", digest, sheet_name, header,
                          tuple(source_columns.items()) if source_columns is not None else None,
                          MAPPING_VERSION, WORKBOOK_READER_VERSION)
-        cached = st.session_state.get("blast_dashboard_counts")
-        if cached is None or cached[0] != signature:
-            with st.spinner("Counting blast accounts…"):
-                if is_csv:
-                    records = read_blast_csv(data)
-                else:
+            if cached is None or cached[0] != signature:
+                with st.spinner("Counting blast accounts…"):
                     mapped = read_source(data, sheet_name, header, allow_missing=True, source_columns=source_columns)
-                    records = mapped.records
-                cached = (signature, placement_counts(records))
-            st.session_state["blast_dashboard_counts"] = cached
-    except AutomationError as error:
-        st.session_state.pop("blast_dashboard_counts", None)
-        st.error(f"{filename}: {error}")
-        return
+                    cached = (signature, placement_counts(mapped.records))
+                st.session_state["blast_dashboard_counts"] = cached
+        except AutomationError as error:
+            st.session_state.pop("blast_dashboard_counts", None)
+            st.error(f"{filename}: {error}")
+            return
+        counts = cached[1]
 
-    counts = cached[1]
     if not counts:
         st.info("No accounts with a valid email address or mobile number were found.")
         return
 
-    fields = [field for field in ("Area", "Placement") if any(row[field] for row in counts)]
-    details = [
-        {**{field: row[field] or "Unspecified" for field in fields or ["Placement"]},
-         **{channel: row[channel] for channel in CHANNELS}}
-        for row in counts
-    ]
-    render_contact_charts(details, fields)
-    st.caption("An account with a valid email address and mobile number counts in both channels.")
-    with st.expander("Exact counts"):
-        st.dataframe(details, hide_index=True, width="stretch")
+    render_placement_summary(counts)
 
 
 if __name__ == "__main__":
@@ -218,4 +326,6 @@ if __name__ == "__main__":
 
         main()
     else:
-        render_blast_dashboard()
+        with dashboard_source_panel():
+            csv_column = st.container()
+        render_blast_dashboard(csv_column)
