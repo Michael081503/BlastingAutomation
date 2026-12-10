@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import csv
+import unicodedata
 from datetime import date, datetime
 from collections import Counter, defaultdict
 from dataclasses import dataclass
@@ -75,7 +76,7 @@ GEO_FIXED_AGENTS_VERSION = 1
 GEO_AGENT_AVAILABILITY_VERSION = 1
 RECO_DOCLASS_VERSION = 1
 SOURCE_MEMBERSHIP_VERSION = 1
-SOURCE_CMS_TAGGING_VERSION = 3
+SOURCE_CMS_TAGGING_VERSION = 4
 NEW_ENDO_COMBINED_OUTPUT_VERSION = 1
 NEW_ENDO_GROUP_LABELS = {
     "cards_level_1": "NEW ENDO / CARDS / Level 1",
@@ -339,7 +340,13 @@ def reco_doclass(filename: str) -> str:
     return next((value for label, value in RECO_DOCLASS_BY_FILENAME.items() if label.casefold() in labels), "")
 
 
-def _source_agent_tags() -> dict[str, str]:
+def _source_agent_tag_key(value: Any) -> str:
+    tag = re.sub(r"^\s*atty(?:\.\s*|\s+)", "", str(value or ""), flags=re.IGNORECASE)
+    decomposed = unicodedata.normalize("NFKD", tag)
+    return normalize_header("".join(character for character in decomposed if not unicodedata.combining(character)))
+
+
+def _source_agent_tags() -> dict[str, str | None]:
     tags = {}
     roster = (*NEW_ENDO_AGENT_CODES.items(), *GEO_AGENTS)
     for name, code in roster:
@@ -349,8 +356,11 @@ def _source_agent_tags() -> dict[str, str]:
             given_names, _, surname = name.rpartition(" ")
         given_first = f"{given_names.strip()} {surname}"
         surname_first = f"{surname} {given_names.strip()}"
-        for tag in (given_first, surname_first, code, f"{given_first} {code}", f"{surname_first} {code}"):
-            tags[normalize_header(tag)] = code
+        aliases = (given_first, surname_first)
+        if code is not None:
+            aliases += (code, f"{given_first} {code}", f"{surname_first} {code}")
+        for tag in aliases:
+            tags[_source_agent_tag_key(tag)] = code
     return tags
 
 
@@ -358,7 +368,7 @@ _SOURCE_AGENT_TAGS = _source_agent_tags()
 
 
 def _source_agent_code(value: Any) -> Any:
-    return _SOURCE_AGENT_TAGS.get(normalize_header(value), value)
+    return _SOURCE_AGENT_TAGS.get(_source_agent_tag_key(value), value)
 
 
 def _build_channel_files(
