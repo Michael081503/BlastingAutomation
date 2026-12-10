@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import unittest
 from datetime import date
 from io import BytesIO
@@ -58,6 +59,15 @@ class ClearUploadStateTests(unittest.TestCase):
 
 
 class ClearUploadPageTests(unittest.TestCase):
+    def assert_dashboard_charts(self, app, totals, *, breakdown=True):
+        specs = [json.loads(chart.proto.spec) for chart in app.get("arrow_vega_lite_chart")]
+        self.assertEqual([spec["mark"]["type"] for spec in specs], ["arc", "bar"] if breakdown else ["arc"])
+        self.assertEqual(specs[0]["encoding"]["color"]["scale"]["domain"],
+                         [f"{channel}  {count:,}" for channel, count in zip(("Email", "Viber"), totals)])
+        if breakdown:
+            self.assertEqual(specs[1]["encoding"]["yOffset"]["field"], "Channel")
+        self.assertIn("Exact counts", [expander.label for expander in app.expander])
+
     def test_direct_dashboard_link_renders_shared_source_uploader(self):
         with patch.object(PagesManager, "uses_pages_directory", True):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
@@ -66,7 +76,7 @@ class ClearUploadPageTests(unittest.TestCase):
         self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
         self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")],
                          ["Source workbook", "Blast CSV files"])
-        self.assertFalse(app.metric)
+        self.assertFalse(app.get("arrow_vega_lite_chart"))
 
     def test_dashboard_accepts_blast_csv_and_counts_its_contacts_and_placements(self):
         csv_key = "dashboard_source_csv_upload"
@@ -94,26 +104,34 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             self.assertEqual(app.main.get("file_uploader")[1].proto.type, [".csv"])
-            self.assertEqual([metric.value for metric in app.metric], ["1", "0"])
+            self.assert_dashboard_charts(app, (1, 0))
+            bar_spec = json.loads(app.get("arrow_vega_lite_chart")[1].proto.spec)
+            self.assertEqual(bar_spec["encoding"]["x"]["axis"]["values"], [0, 1])
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 0},
             ])
             self.assertEqual([widget.label for widget in app.selectbox], ["File to summarize"])
 
             app.selectbox[0].set_value(1).run(timeout=20)
-            self.assertEqual([metric.value for metric in app.metric], ["1", "2"])
+            self.assert_dashboard_charts(app, (1, 2))
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 2},
             ])
 
             uploads[csv_key] = [Upload("RECO.csv", b"Email,Phone\n\"unfinished")]
             app.run(timeout=20)
-            self.assertFalse(app.metric)
+            self.assertFalse(app.get("arrow_vega_lite_chart"))
             self.assertIn("invalid quoted field", app.error[0].value)
+
+            uploads[csv_key] = [Upload("RECO.csv", b"Email,Phone\ninvalid,invalid\n")]
+            app.run(timeout=20)
+            self.assertFalse(app.error)
+            self.assertFalse(app.get("arrow_vega_lite_chart"))
+            self.assertTrue(any("No accounts with a valid" in info.value for info in app.info))
 
             app.button(key="clear_all_files").click().run(timeout=20)
             self.assertFalse(app.error)
-            self.assertFalse(app.metric)
+            self.assertFalse(app.get("arrow_vega_lite_chart"))
             self.assertNotIn("blast_dashboard_counts", app.session_state)
 
     def test_dashboard_updates_channel_counts_on_sheet_selection_replacement_and_clear(self):
@@ -148,20 +166,20 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertEqual([page.title for page in pages.call_args.args[0]][:2], ["DASHBOARD", "GEO & RECO"])
             source_id = app.main.get("file_uploader")[0].proto.id
             files = app.session_state["result"]["files"]
-            totals = [str(sum(file.count for file in files if file.channel == channel))
+            totals = [sum(file.count for file in files if file.channel == channel)
                       for channel in ("email", "viber")]
 
             app.switch_page("pages/DASHBOARD.py").run(timeout=20)
             self.assertFalse(app.exception)
             self.assertEqual(app.main.get("file_uploader")[0].proto.id, source_id)
-            self.assertEqual([metric.value for metric in app.metric], totals)
+            self.assert_dashboard_charts(app, totals)
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Area": "Mindanao", "Placement": "Level 6", "Email": 1, "Viber": 1},
                 {"Area": "Region 3", "Placement": "Level 1", "Email": 1, "Viber": 1},
             ])
 
             app.selectbox[0].set_value("OTHER").run(timeout=20)
-            self.assertEqual([metric.value for metric in app.metric], ["0", "1"])
+            self.assert_dashboard_charts(app, (0, 1), breakdown=False)
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Placement": "Unspecified", "Email": 0, "Viber": 1},
             ])
@@ -170,14 +188,14 @@ class ClearUploadPageTests(unittest.TestCase):
                 ["account", "email", "placement"], ["006", "six@example.com", "Level 6"],
             ))]
             app.run(timeout=20)
-            self.assertEqual([metric.value for metric in app.metric], ["1", "0"])
+            self.assert_dashboard_charts(app, (1, 0))
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Placement": "Level 6", "Email": 1, "Viber": 0},
             ])
 
             app.button(key="clear_all_files").click().run(timeout=20)
             self.assertFalse(app.exception)
-            self.assertFalse(app.metric)
+            self.assertFalse(app.get("arrow_vega_lite_chart"))
             self.assertNotIn("blast_dashboard_counts", app.session_state)
 
     def test_direct_reco_ptp_link_renders_shared_database_uploader_on_first_run(self):

@@ -10,6 +10,7 @@ from io import StringIO
 from itertools import islice
 from pathlib import Path
 
+import altair as alt
 import streamlit as st
 
 from automation import (
@@ -21,6 +22,10 @@ from email_validation import validated_email
 from inbound_reply import inbound_csv_delimiter
 from phone_validation import first_valid_phone
 from upload_state import GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upload_widget_key
+
+
+CHANNELS = ("Email", "Viber")
+CHANNEL_COLORS = ("#62D8B5", "#BCA7FA")
 
 
 def read_blast_csv(data: bytes) -> Iterator[dict]:
@@ -78,6 +83,48 @@ def placement_counts(records: Iterable[dict]) -> list[dict]:
         group["Email"] += record["email"] is not None
         group["Viber"] += record["phone"] is not None
     return [groups[key] for key in sorted(groups)]
+
+
+def render_contact_charts(counts: list[dict], fields: list[str]) -> None:
+    totals = {channel: sum(row[channel] for row in counts) for channel in CHANNELS}
+    total_contacts = sum(totals.values())
+    mix = [
+        {"Channel": channel, "Accounts": total, "Share": total / total_contacts, "Legend": f"{channel}  {total:,}"}
+        for channel, total in totals.items()
+    ]
+    donut = alt.Chart(alt.Data(values=mix)).mark_arc(innerRadius=53, outerRadius=84, padAngle=0.04).encode(
+        theta=alt.Theta("Accounts:Q"),
+        color=alt.Color(
+            "Legend:N",
+            scale=alt.Scale(domain=[row["Legend"] for row in mix], range=list(CHANNEL_COLORS)),
+            legend=alt.Legend(title=None, orient="bottom", columns=2, symbolType="circle", labelLimit=140),
+        ),
+        tooltip=["Channel:N", alt.Tooltip("Accounts:Q", format=",d"), alt.Tooltip("Share:Q", format=".1%")],
+    ).properties(height=252)
+
+    panels = st.columns([1, 2], gap="medium") if fields else [st.container()]
+    panels[0].subheader("Channel mix")
+    panels[0].altair_chart(donut, width="stretch")
+    if not fields:
+        return
+
+    values = [{"Group": " · ".join(row[field] for field in fields), **row} for row in counts]
+    largest_group_count = max(row[channel] for row in counts for channel in CHANNELS)
+    count_axis = alt.Axis(
+        format=",d", tickCount=6,
+        values=list(range(largest_group_count + 1)) if largest_group_count < 6 else alt.Undefined,
+    )
+    bars = alt.Chart(alt.Data(values=values)).transform_fold(list(CHANNELS), as_=["Channel", "Accounts"]).mark_bar(
+        cornerRadiusEnd=3,
+    ).encode(
+        x=alt.X("Accounts:Q", axis=count_axis),
+        y=alt.Y("Group:N", title=None, sort=None, axis=alt.Axis(labelLimit=190)),
+        yOffset=alt.YOffset("Channel:N", sort=list(CHANNELS)),
+        color=alt.Color("Channel:N", scale=alt.Scale(domain=list(CHANNELS), range=list(CHANNEL_COLORS)), legend=None),
+        tooltip=[*(f"{field}:N" for field in fields), "Channel:N", alt.Tooltip("Accounts:Q", format=",d")],
+    ).properties(height=max(252, 56 * len(values) + 36))
+    panels[1].subheader(f"Accounts by {' and '.join(field.lower() for field in fields)}")
+    panels[1].altair_chart(bars, width="stretch")
 
 
 def render_blast_dashboard() -> None:
@@ -145,21 +192,20 @@ def render_blast_dashboard() -> None:
         return
 
     counts = cached[1]
-    email, viber = st.columns(2)
-    email.metric("Email accounts", f"{sum(row['Email'] for row in counts):,}")
-    viber.metric("Viber accounts", f"{sum(row['Viber'] for row in counts):,}")
     if not counts:
         st.info("No accounts with a valid email address or mobile number were found.")
         return
 
+    fields = [field for field in ("Area", "Placement") if any(row[field] for row in counts)]
+    details = [
+        {**{field: row[field] or "Unspecified" for field in fields or ["Placement"]},
+         **{channel: row[channel] for channel in CHANNELS}}
+        for row in counts
+    ]
+    render_contact_charts(details, fields)
     st.caption("An account with a valid email address and mobile number counts in both channels.")
-    fields = [field for field in ("Area", "Placement") if any(row[field] for row in counts)] or ["Placement"]
-    st.dataframe(
-        [{**{field: row[field] or "Unspecified" for field in fields}, "Email": row["Email"], "Viber": row["Viber"]}
-         for row in counts],
-        hide_index=True,
-        width="stretch",
-    )
+    with st.expander("Exact counts"):
+        st.dataframe(details, hide_index=True, width="stretch")
 
 
 if __name__ == "__main__":
