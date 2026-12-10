@@ -61,26 +61,24 @@ class ClearUploadStateTests(unittest.TestCase):
 class ClearUploadPageTests(unittest.TestCase):
     def assert_dashboard_summary(self, app, totals, *, breakdown=True):
         specs = [json.loads(chart.proto.spec) for chart in app.get("arrow_vega_lite_chart")]
-        self.assertEqual([spec["mark"]["type"] for spec in specs], ["bar"] if breakdown else [])
-        metrics = {metric.label: metric.value for metric in app.metric}
-        self.assertEqual(metrics["Email accounts"], f"{totals[0]:,}")
-        self.assertEqual(metrics["Viber accounts"], f"{totals[1]:,}")
-        table = app.dataframe[-1].value
-        self.assertEqual(metrics["Placements"], f"{(table['Placement'] != 'Unspecified').sum():,}")
+        self.assertEqual([spec["mark"]["type"] for spec in specs], ["arc", "bar"] if breakdown else ["arc"])
+        self.assertEqual(specs[0]["encoding"]["color"]["scale"]["domain"],
+                         [f"{channel}  {count:,}" for channel, count in zip(("Email", "Viber"), totals)])
         if breakdown:
-            self.assertEqual(specs[0]["encoding"]["yOffset"]["field"], "Channel")
-            self.assertEqual(specs[0]["encoding"]["y"]["field"], "Placement")
-            self.assertEqual(specs[0]["encoding"]["color"]["scale"]["domain"], ["Email", "Viber"])
-        self.assertEqual(list(table.columns), ["Placement", "Email", "Viber"])
+            self.assertEqual(specs[1]["encoding"]["yOffset"]["field"], "Channel")
+            self.assertEqual(specs[1]["encoding"]["y"]["field"], "Placement")
+            self.assertEqual(specs[1]["encoding"]["color"]["scale"]["domain"], ["Email", "Viber"])
+        self.assertIn("Exact counts", [expander.label for expander in app.expander])
+        self.assertEqual(list(app.dataframe[-1].value.columns), ["Placement", "Email", "Viber"])
 
     def test_direct_dashboard_link_renders_shared_source_uploader(self):
         with patch.object(PagesManager, "uses_pages_directory", True):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
 
         self.assertFalse(app.exception)
-        self.assertEqual([title.value for title in app.title], ["Blast dashboard"])
+        self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
         self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")],
-                         ["Blast CSV files", "Source workbook"])
+                         ["Source workbook", "Blast CSV files"])
         self.assertFalse(app.get("arrow_vega_lite_chart"))
 
     def test_dashboard_accepts_blast_csv_and_counts_its_contacts_and_placements(self):
@@ -118,7 +116,7 @@ class ClearUploadPageTests(unittest.TestCase):
             app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
-            self.assertEqual(app.main.get("file_uploader")[0].proto.type, [".csv"])
+            self.assertEqual(app.main.get("file_uploader")[1].proto.type, [".csv"])
             self.assert_dashboard_summary(app, (5, 6))
             combined_rows = [
                 {"Placement": "Mindanao", "Email": 1, "Viber": 2},
@@ -135,7 +133,7 @@ class ClearUploadPageTests(unittest.TestCase):
 
             app.selectbox[0].set_value(1).run(timeout=20)
             self.assert_dashboard_summary(app, (1, 0))
-            bar_spec = json.loads(app.get("arrow_vega_lite_chart")[0].proto.spec)
+            bar_spec = json.loads(app.get("arrow_vega_lite_chart")[1].proto.spec)
             self.assertEqual(bar_spec["encoding"]["x"]["axis"]["values"], [0, 1])
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Placement": "R3", "Email": 1, "Viber": 0},
@@ -211,7 +209,7 @@ class ClearUploadPageTests(unittest.TestCase):
 
             app.switch_page("pages/DASHBOARD.py").run(timeout=20)
             self.assertFalse(app.exception)
-            self.assertEqual(app.main.get("file_uploader")[1].proto.id, source_id)
+            self.assertEqual(app.main.get("file_uploader")[0].proto.id, source_id)
             self.assert_dashboard_summary(app, totals)
             self.assertEqual(app.dataframe[-1].value.to_dict(orient="records"), [
                 {"Placement": "Mindanao", "Email": 1, "Viber": 1},

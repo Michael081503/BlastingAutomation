@@ -5,7 +5,6 @@ from __future__ import annotations
 import csv
 import re
 from collections.abc import Iterable, Iterator
-from contextlib import contextmanager
 from hashlib import sha256
 from io import StringIO
 from itertools import islice
@@ -13,7 +12,6 @@ from pathlib import Path
 
 import altair as alt
 import streamlit as st
-from streamlit.delta_generator import DeltaGenerator
 
 from automation import (
     MAPPING_VERSION, WORKBOOK_READER_VERSION, AutomationError, assignment_scheme_level,
@@ -29,7 +27,7 @@ from upload_state import GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upl
 
 
 CHANNELS = ("Email", "Viber")
-CHANNEL_COLORS = ("#63D6B0", "#A8B9F4")
+CHANNEL_COLORS = ("#62D8B5", "#BCA7FA")
 ALL_CSV_FILES = -1
 UNSPECIFIED_PLACEMENT = "Unspecified"
 REGIONAL_PLACEMENTS = {"Mindanao", "R3"}
@@ -149,90 +147,58 @@ def csv_placement_counts(sources: list[tuple[str, bytes]]) -> tuple[list[dict], 
     return sorted(groups.values(), key=placement_sort_key), errors
 
 
-def render_placement_chart(counts: list[dict]) -> None:
+def render_contact_charts(counts: list[dict]) -> None:
+    totals = {channel: sum(row[channel] for row in counts) for channel in CHANNELS}
+    total_contacts = sum(totals.values())
+    mix = [
+        {"Channel": channel, "Accounts": total, "Share": total / total_contacts, "Legend": f"{channel}  {total:,}"}
+        for channel, total in totals.items()
+    ]
+    donut = alt.Chart(alt.Data(values=mix)).mark_arc(innerRadius=53, outerRadius=84, padAngle=0.04).encode(
+        theta=alt.Theta("Accounts:Q"),
+        color=alt.Color(
+            "Legend:N",
+            scale=alt.Scale(domain=[row["Legend"] for row in mix], range=list(CHANNEL_COLORS)),
+            legend=alt.Legend(title=None, orient="bottom", columns=2, symbolType="circle", labelLimit=140),
+        ),
+        tooltip=["Channel:N", alt.Tooltip("Accounts:Q", format=",d"), alt.Tooltip("Share:Q", format=".1%")],
+    ).properties(height=252)
+
+    has_placement = any(row["Placement"] != UNSPECIFIED_PLACEMENT for row in counts)
+    panels = st.columns([1, 2], gap="medium") if has_placement else [st.container()]
+    panels[0].subheader("Channel mix")
+    panels[0].altair_chart(donut, width="stretch")
+    if not has_placement:
+        return
+
     largest_group_count = max(row[channel] for row in counts for channel in CHANNELS)
     count_axis = alt.Axis(
-        format=",d", tickMinStep=1, tickCount=5, grid=True, labelPadding=8,
+        format=",d", tickCount=6,
         values=list(range(largest_group_count + 1)) if largest_group_count < 6 else alt.Undefined,
     )
-    bars = (
-        alt.Chart(alt.Data(values=counts))
-        .transform_fold(list(CHANNELS), as_=["Channel", "Accounts"])
-        .mark_bar(cornerRadiusEnd=3, size=11)
-        .encode(
-            x=alt.X("Accounts:Q", title=None, axis=count_axis),
-            y=alt.Y(
-                "Placement:N", title=None, sort=[row["Placement"] for row in counts],
-                axis=alt.Axis(labelLimit=110, labelPadding=10),
-                scale=alt.Scale(paddingInner=0.2),
-            ),
-            yOffset=alt.YOffset("Channel:N", sort=list(CHANNELS)),
-            color=alt.Color(
-                "Channel:N", scale=alt.Scale(domain=list(CHANNELS), range=list(CHANNEL_COLORS)),
-                legend=alt.Legend(title=None, orient="top", direction="horizontal", symbolType="square"),
-            ),
-            tooltip=["Placement:N", "Channel:N", alt.Tooltip("Accounts:Q", format=",d")],
-        )
-        .properties(height=max(128, 40 * len(counts) + 20))
-        .configure(background="transparent", font="system-ui")
-        .configure_view(stroke=None)
-        .configure_axis(labelColor="#BDCFC9", labelFontSize=12, domain=False, ticks=False, gridColor="#2E413D")
-        .configure_legend(labelColor="#EDF5F1", labelFontSize=12, symbolSize=88, columnPadding=16)
-    )
-    st.altair_chart(bars, theme=None, width="stretch")
+    bars = alt.Chart(alt.Data(values=counts)).transform_fold(list(CHANNELS), as_=["Channel", "Accounts"]).mark_bar(
+        cornerRadiusEnd=3,
+    ).encode(
+        x=alt.X("Accounts:Q", axis=count_axis),
+        y=alt.Y("Placement:N", title=None, sort=None, axis=alt.Axis(labelLimit=190)),
+        yOffset=alt.YOffset("Channel:N", sort=list(CHANNELS)),
+        color=alt.Color("Channel:N", scale=alt.Scale(domain=list(CHANNELS), range=list(CHANNEL_COLORS)), legend=None),
+        tooltip=["Placement:N", "Channel:N", alt.Tooltip("Accounts:Q", format=",d")],
+    ).properties(height=max(252, 56 * len(counts) + 36))
+    panels[1].subheader("Accounts by placement")
+    panels[1].altair_chart(bars, width="stretch")
 
 
-def render_placement_summary(counts: list[dict]) -> None:
-    placements = sum(row["Placement"] != UNSPECIFIED_PLACEMENT for row in counts)
-    with st.container(key="blast_dashboard_metrics"):
-        placements_col, email_col, viber_col = st.columns(3, gap="small")
-        placements_col.metric("Placements", f"{placements:,}")
-        email_col.metric("Email accounts", f"{sum(row['Email'] for row in counts):,}")
-        viber_col.metric("Viber accounts", f"{sum(row['Viber'] for row in counts):,}")
-
-    with st.container(key="blast_dashboard_results"):
-        if placements:
-            chart_col, table_col = st.columns([3, 2], gap="medium")
-            with chart_col, st.container(key="blast_dashboard_chart", border=True):
-                st.subheader("Accounts by placement", anchor=False)
-                render_placement_chart(counts)
-        else:
-            table_col = st.container()
-
-        with table_col, st.container(key="blast_dashboard_table", border=True):
-            st.subheader("Placement totals", anchor=False)
-            st.dataframe(
-                counts, hide_index=True, width="stretch", row_height=36,
-                column_config={channel: st.column_config.NumberColumn(format="localized") for channel in CHANNELS},
-            )
-            if any(row["Placement"] == UNSPECIFIED_PLACEMENT for row in counts):
-                st.caption("Unspecified accounts have no recognizable placement in the selected files.")
-
-
-@contextmanager
-def dashboard_source_panel() -> Iterator[None]:
-    st.title("Blast dashboard", anchor=False)
-    csv_key = upload_widget_key("dashboard_source_csv_upload")
-    has_files = st.session_state.get(GEO_RECO_WORKBOOKS_KEY) or st.session_state.get(csv_key)
-    with st.container(key="blast_dashboard_sources"), st.expander(
-        "Data sources", expanded=not has_files, icon=":material/folder_open:",
-    ):
-        yield
-
-
-def render_blast_dashboard(csv_column: DeltaGenerator) -> None:
-    with csv_column:
-        csv_uploads = st.file_uploader(
-            "Blast CSV files", type=["csv"], accept_multiple_files=True,
-            key=upload_widget_key("dashboard_source_csv_upload"),
-        )
-
+def render_blast_dashboard() -> None:
     workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
+    csv_uploads = st.file_uploader(
+        "Blast CSV files", type=["csv"], accept_multiple_files=True, key=upload_widget_key("dashboard_source_csv_upload"),
+    )
     csv_sources = [(upload.name, upload.getvalue()) for upload in csv_uploads or ()]
     sources = [*workbooks, *csv_sources]
     if not sources:
         st.session_state.pop("blast_dashboard_counts", None)
-        st.info("Upload your blast CSV files together to see Email and Viber counts by placement.", icon=":material/bar_chart:")
+        st.info("Upload a workbook or blast CSV to see its Email and Viber counts.")
         return
 
     prepared = st.session_state.get("result") or {}
@@ -255,7 +221,7 @@ def render_blast_dashboard(csv_column: DeltaGenerator) -> None:
             format_func=lambda index: (
                 f"All blast CSV files ({len(csv_sources)})" if index == ALL_CSV_FILES else sources[index][0]
             ),
-            key=f"dashboard_source_scope_{scope}", width=440,
+            key=f"dashboard_source_scope_{scope}",
         )
     else:
         source_index = 0
@@ -291,7 +257,7 @@ def render_blast_dashboard(csv_column: DeltaGenerator) -> None:
             default = prepared_sheet if prepared_sheet in sheets_by_name else default_source_sheet(sheets)
             sheet_name = st.selectbox(
                 "Source sheet", sheet_names, index=sheet_names.index(default),
-                key=f"dashboard_source_sheet_{digest}", width=440,
+                key=f"dashboard_source_sheet_{digest}",
             )
             layouts = st.session_state.get(GEO_RECO_SHEET_LAYOUTS_KEY, {})
             header, source_columns = layouts.get((digest, sheet_name), (sheets_by_name[sheet_name].header_row, None))
@@ -313,7 +279,10 @@ def render_blast_dashboard(csv_column: DeltaGenerator) -> None:
         st.info("No accounts with a valid email address or mobile number were found.")
         return
 
-    render_placement_summary(counts)
+    render_contact_charts(counts)
+    st.caption("Channel-specific exports count toward their named channel. Other files can count in both channels.")
+    with st.expander("Exact counts"):
+        st.dataframe(counts, hide_index=True, width="stretch")
 
 
 if __name__ == "__main__":
@@ -326,6 +295,4 @@ if __name__ == "__main__":
 
         main()
     else:
-        with dashboard_source_panel():
-            csv_column = st.container()
-        render_blast_dashboard(csv_column)
+        render_blast_dashboard()

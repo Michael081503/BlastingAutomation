@@ -41,7 +41,7 @@ from workbook_password import needs_workbook_password, unlock_workbook
 from agent_cycle_page import manila_today, render_agent_cycle
 from agent_availability import AGENT_AVAILABILITY_VERSION
 from agent_availability_page import render_agent_availability
-from pages.DASHBOARD import dashboard_source_panel, render_blast_dashboard
+from pages.DASHBOARD import render_blast_dashboard
 from pages.RECO_PTP import render_reco_ptp
 
 from automation import (
@@ -606,16 +606,12 @@ def render_workbook_page() -> None:
 def main() -> None:
     st.set_page_config(page_title="Security Bank | Blasting Automation", page_icon=str(BANK_ICON), layout="wide")
     ptp_inputs = None
-    dashboard_csv_column = None
-
-    def render_dashboard_page() -> None:
-        render_blast_dashboard(dashboard_csv_column)
 
     def render_ptp_page() -> None:
         render_reco_ptp(ptp_inputs)
 
     page = st.navigation([
-        st.Page(render_dashboard_page, title="DASHBOARD", icon=":material/dashboard:", url_path="DASHBOARD"),
+        st.Page(render_blast_dashboard, title="DASHBOARD", icon=":material/dashboard:", url_path="DASHBOARD"),
         st.Page(render_workbook_page, title="GEO & RECO", icon=":material/folder_copy:", default=True),
         st.Page(render_ptp_page, title="RECO PTP", icon=":material/assignment:", url_path="RECO_PTP"),
         st.Page("pages/NEGATIVE_B2.py", title="NEGATIVE B2 & B4", icon=":material/compare_arrows:", url_path="NEGATIVE_B2"),
@@ -626,14 +622,9 @@ def main() -> None:
     ])
     with workspace_page(page.url_path):
         # Keep the shared uploader in the entry point so its files follow page navigation.
-        if page.url_path == "":
+        if page.url_path in ("", "DASHBOARD"):
             st.title(page.title)
             render_shared_workbooks(source_page=True)
-        elif page.url_path == "DASHBOARD":
-            with dashboard_source_panel():
-                dashboard_csv_column, dashboard_workbook_column = st.columns(2, gap="medium")
-                with dashboard_workbook_column:
-                    render_shared_workbooks(source_page=True)
         elif page.url_path == "RECO_PTP":
             ptp_inputs = st.container()
             render_shared_workbooks()
