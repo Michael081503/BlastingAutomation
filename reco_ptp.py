@@ -34,7 +34,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_DATE_ROUTING_VERSION = 2
+PTP_OUTPUT_VERSION = 3
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -93,8 +93,13 @@ def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None
                         columns["cms_tagging"] = tag_columns[0]
                 return number, columns
         else:
+            workbook_tag = next(
+                (index for index, value in enumerate(row) if normalize_header(value) == "cmstaggings"), None,
+            )
+            if workbook_tag is not None:
+                columns["cms_tagging"] = workbook_tag
             return number, {field: position for field, position in columns.items()
-                            if field in IDENTIFIER_FIELDS or field == "product"}
+                            if field in IDENTIFIER_FIELDS or field in {"product", "cms_tagging"}}
     return None
 
 
@@ -138,7 +143,7 @@ def _source_identifiers(row, columns: dict[str, int]) -> dict[str, str]:
     return {field: _identifier_text(row[columns[field]]) for field in IDENTIFIER_FIELDS if field in columns}
 
 
-def _placement_text(row, columns: dict[str, int], field: str) -> str:
+def _cell_text(row, columns: dict[str, int], field: str) -> str:
     if field not in columns:
         return ""
     cell = row[columns[field]]
@@ -174,7 +179,7 @@ def _database_accounts(data: bytes, label: str, sheet_names: tuple[str, ...] | N
                     if "indexoneuid" in columns:
                         fields["indexoneuid"] = _identifier_text(row[columns["indexoneuid"]])
                     yield DatabaseAccount(account, card, Placement(
-                        label, _placement_text(row, columns, "level"), _placement_text(row, columns, "AREA"),
+                        label, _cell_text(row, columns, "level"), _cell_text(row, columns, "AREA"),
                     ), order, fields)
                     order += 1
     finally:
@@ -226,15 +231,20 @@ def _matched_product(match: DatabaseAccount, source_product: Any) -> Any:
     return source_product if _is_blank(product) else product
 
 
-def _campaign_record(matches: list[DatabaseAccount], source_ids: dict[str, str], source_product: Any) -> dict[str, Any]:
+def _campaign_record(
+    matches: list[DatabaseAccount], source_ids: dict[str, str], source_product: Any, source_tag: str,
+) -> dict[str, Any]:
     record = dict(matches[0].fields)
     record["product"] = _matched_product(matches[0], source_product)
     record.pop("cms_tagging", None)
-    for match in matches:
-        tag = match.fields.get("cms_tagging")
-        if not _is_blank(tag):
-            record["cms_tagging"] = str(tag).strip()
-            break
+    if source_tag:
+        record["cms_tagging"] = source_tag
+    else:
+        for match in matches:
+            tag = match.fields.get("cms_tagging")
+            if not _is_blank(tag):
+                record["cms_tagging"] = str(tag).strip()
+                break
     for field in IDENTIFIER_FIELDS:
         record[field] = source_ids.get(field) or next((match.fields[field] for match in matches if match.fields.get(field)), None)
     for field, validate in (("email", validated_email), ("phone", first_valid_phone)):
@@ -333,7 +343,8 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 counts[AFTER_PTP_WEEK] += 1
                 status = AFTER_PTP_WEEK
             else:
-                record = _campaign_record(matches, source_ids, source_product)
+                source_tag = _cell_text(saved_row, columns, "cms_tagging")
+                record = _campaign_record(matches, source_ids, source_product, source_tag)
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date

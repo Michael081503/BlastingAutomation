@@ -139,33 +139,39 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         finally:
             review.close()
 
-    def test_geo_and_reco_export_lookup_tags_and_assign_untagged_accounts_in_both_formats(self):
+    def test_workbook_tags_take_priority_then_use_lookup_tags_or_assign_agents_in_both_formats(self):
         today = date(2026, 12, 9)
         headers = ("account", "card_no", "placement", "Area", "email", "phone_1")
         geo = workbook_bytes(("OVERALL", (*headers, "CMS TAGGING", "TAG TO"), [
             ("001", "C001", "Level 1", "R3", "geo1@example.com", "09171234567", "OTHER", "Vinoya, Rosalie"),
             ("002", "C002", "Level 1", "R3", "geo2@example.com", "09171234567", None, " "),
+            ("005", "C005", "Level 1", "R3", "geo5@example.com", "09171234567", None, "OTHER"),
         ]))
         reco = workbook_bytes(("OVERALL", (*headers, "CHCode"), [
             ("003", "C003", "Level 6", None, "reco3@example.com", "09171234567", "  EXISTING  "),
             ("004", "C004", "Level 6", None, "reco4@example.com", "09171234567", None),
+            ("006", "C006", "Level 6", None, "reco6@example.com", "09171234567", "EXISTING"),
         ]))
-        source = workbook_bytes(("PTP", ("account", "PTP Date"), [(f"00{number}", today) for number in range(1, 5)]))
+        source_tags = (None, " ", "#N/A", None, " Mamaril, Andrea ", "WORKBOOKCODE")
+        source = workbook_bytes(("NO PAY", ("account", "PTP Date", "CMS Taggings"), [
+            (f"{number:03}", today, tag) for number, tag in enumerate(source_tags, 1)
+        ]))
         cycle = AgentCycle(today, ("ROSVINOYA", "JBATALLER", "APMAMARIL"))
         availability = {"days": {today.isoformat(): {"geo_reco": ["JBATALLER", "APMAMARIL"]}}}
         with patch("reco_ptp.load_cycle", return_value=cycle), \
                 patch("agent_availability._read_settings", return_value=availability):
-            result = prepare_ptp_outputs(source, ("PTP",), geo, reco, today=today)
+            result = prepare_ptp_outputs(source, ("NO PAY",), geo, reco, today=today)
 
         expected = {
             "001": ("C001", "ROSVINOYA", ""), "002": ("C002", "APMAMARIL", "Andrea Mamaril"),
             "003": ("C003", "EXISTING", ""), "004": ("C004", "JBATALLER", "Jenayrine Bataller"),
+            "005": ("C005", "APMAMARIL", ""), "006": ("C006", "WORKBOOKCODE", ""),
         }
         with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}
                 for destination in ("R3", "Level 6"):
-                    filename = f"RECO PTP - PTP - FFUP - {destination}_{channel}"
+                    filename = f"RECO PTP - NO PAY - FFUP - {destination}_{channel}"
                     csv_rows = csv.DictReader(StringIO(csv_zip.read(f"{filename}.csv").decode("utf-8-sig")))
                     for row in csv_rows:
                         account = row["primary_key"].strip()

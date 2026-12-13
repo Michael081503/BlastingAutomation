@@ -291,7 +291,7 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertTrue(all(file.headers[-1] == "PTPDate" and file.records[0]["PTPDate"] == date(2026, 12, 3)
                                 for file in upcoming.files))
             self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
-            self.assertTrue(any("CHCode shows the agent code" in message.value for message in app.caption))
+            self.assertTrue(any("CMS Taggings first" in message.value for message in app.caption))
             self.assertTrue(any("FFUP covers today through the cutoff. BP covers dates before today."
                                 in message.value for message in app.caption))
             self.assertEqual([file.filename for file in upcoming.files], [
