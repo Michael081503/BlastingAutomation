@@ -150,15 +150,21 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         geo = workbook_bytes(("OVERALL", (*headers, "CMS TAGGING", "TAG TO"), [
             ("001", "C001", "Level 1", "R3", "geo1@example.com", "09171234567", "OTHER", "Vinoya, Rosalie"),
             ("002", "C002", "Level 1", "R3", "geo2@example.com", "09171234567", None, " "),
-            ("005", "C005", "Level 1", "R3", "geo5@example.com", "09171234567", None, "OTHER"),
+            ("005", "C005", "Level 1", "R3", "geo5@example.com", "09171234567", None, "SPMADRID"),
         ]))
         reco = workbook_bytes(("OVERALL", (*headers, "CHCode"), [
             ("003", "C003", "Level 6", None, "reco3@example.com", "09171234567", "  EXISTING  "),
             ("004", "C004", "Level 6", None, "reco4@example.com", "09171234567", None),
             ("006", "C006", "Level 6", None, "reco6@example.com", "09171234567", "EXISTING"),
             ("007", "C007", "Level 6", None, "reco7@example.com", "09171234567", "EXISTING"),
+            ("008", "C008", "Level 6", None, "reco8@example.com", "09171234567", "EXISTING"),
+            ("009", "C009", "Level 6", None, "reco9@example.com", "09171234567", " SPMADRID "),
+            ("010", "C010", "Level 6", None, "reco10@example.com", "09171234567", "EXISTING"),
         ]))
-        source_tags = (None, " ", "#N/A", None, " Mamaril, Andrea ", "WORKBOOKCODE", "JJERGUIZA")
+        source_tags = (
+            None, " ", "#N/A", None, " Mamaril, Andrea ", "WORKBOOKCODE", "JJERGUIZA",
+            " spMadrid ", None, "Madrid, Simeon",
+        )
         source = workbook_bytes(("NO PAY", ("account", "PTP Date", "CMS Taggings"), [
             (f"{number:03}", today, tag) for number, tag in enumerate(source_tags, 1)
         ]))
@@ -173,6 +179,9 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             "003": ("C003", "EXISTING", ""), "004": ("C004", "JBATALLER", "Jenayrine Bataller"),
             "005": ("C005", "APMAMARIL", "MAMARIL, ANDREA PABLO"), "006": ("C006", "WORKBOOKCODE", ""),
             "007": ("C007", "JJERGUIZA", "ERGUIZA, JOHN JOSHUA JIMENEZ"),
+            "008": ("C008", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
+            "009": ("C009", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
+            "010": ("C010", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
         }
         self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 1)
         with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:

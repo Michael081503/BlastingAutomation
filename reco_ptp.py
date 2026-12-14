@@ -37,7 +37,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 6
+PTP_OUTPUT_VERSION = 7
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -47,6 +47,7 @@ UNMATCHED_CMS_TAG = "Workbook CMS tags without an agent name"
 PTP_DESTINATIONS = ("PL Recovery", "L1", "L6", "R3", "MINDANAO")
 AREA_DESTINATIONS = {"r3": "R3", "region3": "R3", "mindanao": "MINDANAO"}
 LEVEL_DESTINATIONS = {**{f"level{number}": "L1" for number in range(1, 6)}, "level6": "L6"}
+PTP_AGENT_CODE_OVERRIDES = {"spmadrid": "FRBALBIRAN"}
 PTP_AGENT_NAMES = {
     **{code.casefold(): name for name, code in (*GEO_AGENTS, *NEW_ENDO_AGENT_CODES.items()) if code},
     "jjerguiza": "ERGUIZA, JOHN JOSHUA JIMENEZ",
@@ -243,16 +244,16 @@ def _campaign_record(
     record = dict(matches[0].fields)
     record["product"] = _matched_product(matches[0], source_product)
     record.pop("cms_tagging", None)
-    if source_tag:
-        record["cms_tagging"] = source_tag
-        code = _source_agent_code(source_tag)
-        record["cms_agent_name"] = PTP_AGENT_NAMES.get(code.casefold()) if code else None
-    else:
-        for match in matches:
-            tag = match.fields.get("cms_tagging")
-            if not _is_blank(tag):
-                record["cms_tagging"] = str(tag).strip()
-                break
+    tag = source_tag or next(
+        (str(value).strip() for match in matches if not _is_blank(value := match.fields.get("cms_tagging"))), "",
+    )
+    if tag:
+        code = _source_agent_code(tag)
+        reassigned_code = PTP_AGENT_CODE_OVERRIDES.get((code or "").casefold())
+        record["cms_tagging"] = reassigned_code or tag
+        if source_tag or reassigned_code:
+            record.pop("cms", None)
+            record["cms_agent_name"] = PTP_AGENT_NAMES.get((reassigned_code or code or "").casefold())
     for field in IDENTIFIER_FIELDS:
         record[field] = source_ids.get(field) or next((match.fields[field] for match in matches if match.fields.get(field)), None)
     for field, validate in (("email", validated_email), ("phone", first_valid_phone)):
