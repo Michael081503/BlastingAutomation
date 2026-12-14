@@ -33,7 +33,7 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 37
+INBOUND_REPLY_PAGE_VERSION = 38
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
 VIBER_MATCHING_PAGE_VERSION = 5
 EMAIL_MATCHING_PAGE_VERSION = 1
@@ -671,7 +671,7 @@ def render_inbound_reply() -> None:
             "Campaign lookup files", type=["xlsx", "csv"], accept_multiple_files=True,
             key=upload_widget_key("inbound_reply_email_lookup_uploads"),
             help="Saved databases are checked first. Upload newer Regular, GEO, B2 or B4 files to fill missing matches. "
-                 "Keep B2 or B4 in those filenames. "
+                 "Keep B2 or B4 in those filenames. Current bucket uploads supply Active Ticket counts. "
                  "Regular uses LEVEL or placement; GEO uses Area. B4 email matching uses only Email (01). "
                  "Email uses email addresses; SMS and Viber use phone numbers. The OVERALL worksheet is used when available.",
         )
@@ -704,8 +704,11 @@ def render_inbound_reply() -> None:
     active_ticket_counts = email_lookup.active_ticket_counts if email_lookup is not None else {}
     has_phone_customers = bool(reply_uploads["SMS"][1] or reply_uploads["VIBER"][1])
     has_email_replies = email_report is not None and bool(email_report.campaigns)
-    if email_lookup is not None and not imported_totals and (has_email_replies or not has_phone_customers):
-        source_campaigns = (*source_campaigns, *email_lookup.campaigns, *active_ticket_counts)
+    if email_lookup is not None:
+        if not imported_totals and (has_email_replies or not has_phone_customers):
+            source_campaigns = (*source_campaigns, *email_lookup.campaigns, *active_ticket_counts)
+        else:
+            source_campaigns = (*source_campaigns, *email_lookup.bucket_active_ticket_counts)
     if active_ticket_counts:
         for name, count in active_ticket_counts.items():
             key = campaign_totals_key(report_date, name)
@@ -729,8 +732,8 @@ def render_inbound_reply() -> None:
                 st.info("Email uses the source campaign labels. Save account databases under Campaign lookup files "
                         "to look up placements automatically on this app.")
         st.caption(
-            "GEO and RECO active tickets come from their OVERALL worksheets. Upload a Campaign totals workbook to use "
-            "its report date and entered counts. You can also enter Active Ticket and DC Worked counts in Excel."
+            "Active Ticket counts distinct accounts in the B2 and B4 databases and in the GEO and RECO OVERALL worksheets. "
+            "Upload a Campaign totals workbook to use its report date and entered counts."
         )
         st.caption(
             "For Email, SMS and Viber, UNIQUE RESULT counts customer accounts that replied, regardless of receiving inbox "

@@ -21,7 +21,7 @@ from inbound_reply import (
 )
 
 
-EMAIL_CAMPAIGN_LOOKUP_VERSION = 15
+EMAIL_CAMPAIGN_LOOKUP_VERSION = 16
 PHONE_CAMPAIGN_LOOKUP_VERSION = 4
 BUCKET_CAMPAIGN_LOOKUP_VERSION = 1
 B4_PRIMARY_EMAIL_LOOKUP_VERSION = 1
@@ -64,16 +64,28 @@ class EmailCampaignLookup:
 
     @property
     def active_ticket_counts(self) -> dict[str, int]:
-        return {**self._active_ticket_counts("area"), **self._active_ticket_counts("level")}
+        return {
+            **self._active_ticket_counts("area"),
+            **self._active_ticket_counts("level"),
+            **self.bucket_active_ticket_counts,
+        }
+
+    @property
+    def bucket_active_ticket_counts(self) -> dict[str, int]:
+        """Use current uploads for each bucket they cover, with saved counts for the others."""
+        return self._active_ticket_counts("bucket")
 
     def _active_ticket_counts(self, kind: str) -> dict[str, int]:
         accounts_by_campaign = {}
         for source in self.sources:
             for campaign, accounts in source.active_accounts.get(kind, {}).items():
                 accounts_by_campaign.setdefault(campaign, set()).update(accounts)
-        if not accounts_by_campaign and self.fallback is not None:
-            return self.fallback._active_ticket_counts(kind)
-        return {campaign: len(accounts) for campaign, accounts in accounts_by_campaign.items()}
+        counts = {campaign: len(accounts) for campaign, accounts in accounts_by_campaign.items()}
+        if self.fallback is None:
+            return counts
+        if kind == "bucket":
+            return {**counts, **self.fallback._active_ticket_counts(kind)}
+        return counts or self.fallback._active_ticket_counts(kind)
 
     def with_fallback(self, lookup: EmailCampaignLookup) -> EmailCampaignLookup:
         return replace(self, signature=(self.signature, lookup.signature), fallback=lookup)
@@ -144,7 +156,7 @@ def _active_ticket_campaign(campaign: str, kind: str, product: object) -> str:
 
 def _read_rows(rows, index: dict, phone_index: dict, counts: Counter, area_contacts: tuple[set[str], set[str]], *,
                fixed_campaign: str = "", campaign_labels: dict | None = None,
-               active_accounts: dict[str, dict[str, set[str]]] | None = None) -> bool:
+               active_accounts: dict[str, dict[str, set[str]]] | None = None, overall: bool = False) -> bool:
     rows = iter(rows)
     positions = None
     for _ in range(50):
@@ -159,9 +171,19 @@ def _read_rows(rows, index: dict, phone_index: dict, counts: Counter, area_conta
     kind = positions["kind"]
     category = positions["category"]
     product = positions["product"]
-    account_column = None
-    if active_accounts is not None and (kind == "area" or (kind == "level" and product is not None)):
-        account_column = next((i for i, label in enumerate(row) if header_key(label) in ACCOUNT_NUMBER_HEADERS), None)
+    bucket_tickets = kind in {"bucket", "fixed"}
+    account_column = bucket_column = status_column = None
+    count_overall = overall and (kind == "area" or (kind == "level" and product is not None))
+    if active_accounts is not None and (bucket_tickets or count_overall):
+        keys = [header_key(value) for value in row]
+        account_column = next((i for i, key in enumerate(keys) if key in ACCOUNT_NUMBER_HEADERS), None)
+        if bucket_tickets:
+            if "accountkey" in keys:
+                account_column = keys.index("accountkey")
+            bucket_column = next((i for i, key in enumerate(keys) if key in {"bucketcode", "bucket"}), None)
+            status_column = next((i for i, key in enumerate(keys) if key in {"accountstatuscode", "accountstatus"}), None)
+            if fixed_campaign and account_column is not None:
+                active_accounts.setdefault("bucket", {}).setdefault(fixed_campaign, set())
     area_emails, area_phones = area_contacts
     for row in rows:
         if not any(value is not None and str(value).strip() for value in row):
@@ -173,10 +195,20 @@ def _read_rows(rows, index: dict, phone_index: dict, counts: Counter, area_conta
         )
         if campaign and campaign_labels is not None:
             campaign_labels.setdefault(normalized_campaign(campaign), campaign)
-        if account_column is not None and account_column < len(row):
-            value = row[account_column]
-            ticket_campaign = _active_ticket_campaign(campaign, kind, product_value)
-            if ticket_campaign and value is not None and (account := str(value).strip().casefold()):
+        if account_column is not None:
+            value = row[account_column] if account_column < len(row) else None
+            account = str(value).strip().casefold() if value is not None else ""
+            if bucket_tickets:
+                bucket_value = row[bucket_column] if bucket_column is not None and bucket_column < len(row) else None
+                row_bucket = campaign if bucket_column is None else _campaign(bucket_value, "bucket")
+                if campaign and row_bucket == campaign:
+                    tickets = active_accounts.setdefault("bucket", {}).setdefault(campaign, set())
+                    active = status_column is None or (
+                        status_column < len(row) and header_key(row[status_column]) in {"a", "active"}
+                    )
+                    if account and active:
+                        tickets.add(account)
+            elif account and (ticket_campaign := _active_ticket_campaign(campaign, kind, product_value)):
                 active_accounts.setdefault(kind, {}).setdefault(ticket_campaign, set()).add(account)
         email_columns = positions["b4_emails"] if campaign == SBC_BUCKET_CAMPAIGNS["4"] else positions["emails"]
         addresses = {address for column in email_columns if column < len(row)
@@ -227,7 +259,7 @@ def read_email_campaign_source(filename: str, data: bytes) -> EmailCampaignSourc
     if extension == ".csv":
         try:
             if _read_rows(_csv_rows(filename, data), index, phone_index, counts, area_contacts, fixed_campaign=fixed_campaign,
-                          campaign_labels=labels):
+                          campaign_labels=labels, active_accounts=active_accounts):
                 sheets.append("CSV")
         except csv.Error as error:
             raise InboundReplyError(f"{filename}: the lookup CSV contains an incomplete quoted field.") from error
@@ -255,7 +287,7 @@ def read_email_campaign_source(filename: str, data: bytes) -> EmailCampaignSourc
                 sheet.reset_dimensions()
                 if _read_rows(sheet.iter_rows(values_only=True), index, phone_index, counts, area_contacts,
                               fixed_campaign=fixed_campaign, campaign_labels=labels,
-                              active_accounts=active_accounts if sheet in overall else None):
+                              active_accounts=active_accounts, overall=sheet in overall):
                     sheets.append(sheet.title)
             # An unrelated OVERALL sheet must not hide eligible data sheets.
             if overall and not sheets:
@@ -264,7 +296,8 @@ def read_email_campaign_source(filename: str, data: bytes) -> EmailCampaignSourc
                         continue
                     sheet.reset_dimensions()
                     if _read_rows(sheet.iter_rows(values_only=True), index, phone_index, counts, area_contacts,
-                                  fixed_campaign=fixed_campaign, campaign_labels=labels):
+                                  fixed_campaign=fixed_campaign, campaign_labels=labels,
+                                  active_accounts=active_accounts):
                         sheets.append(sheet.title)
         finally:
             book.close()

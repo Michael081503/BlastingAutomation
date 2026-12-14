@@ -436,6 +436,70 @@ class AllChannelsPageTests(unittest.TestCase):
             finally:
                 book.close()
 
+    def test_new_bucket_databases_refresh_active_tickets_in_the_excel_summary(self):
+        from tempfile import TemporaryDirectory
+
+        from streamlit.testing.v1 import AppTest
+
+        from inbound_campaign_lookup import save_campaign_lookup_files
+
+        headers = ("Account Key", "Bucket Code", "Account Status Code", "Email (01)")
+
+        def database(bucket, keys):
+            return workbook_bytes([("SBC", [headers, *((key, bucket, "A", None) for key in keys)])])
+
+        b2 = workbook_bytes([
+            ("SBC", [headers, ("010", 2, "A", "b2@example.com"),
+                     ("010", "B2", "A", "duplicate@example.com"), ("011", 2, "A", None)]),
+            ("SBC Lite", [("Account Key", "Bucket Code"), ("099", 2)]),
+        ])
+        b4 = workbook_bytes([("Sheet1", [
+            headers, ("020", 4, "A", None), ("021", 4, "A", "b4@example.com"),
+            ("022", 4, "Closed", "closed@example.com"), ("023", 6, "A", "different@example.com"),
+            ("024", 70, "A", "different2@example.com"),
+        ])])
+        lookup_key = "inbound_reply_email_lookup_uploads"
+        uploads = {
+            lookup_key: [Upload("Today B2.xlsx", b2)],
+            "inbound_reply_sms_2_upload": [Upload("customer.csv", csv_bytes(("Phone", "Campaign"), [
+                ("09171234567", "SBC Level 1"),
+            ]))],
+        }
+
+        def ticket_counts(downloads):
+            call = next(call for call in downloads.call_args_list
+                        if call.kwargs.get("key") == "inbound_reply_summary_download")
+            book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
+            try:
+                return {campaign: active for campaign, active in book["Summary"].iter_rows(
+                    min_row=4, max_col=2, values_only=True,
+                ) if campaign in {"SBC Cards B2", "SBC Cards B4"}}
+            finally:
+                book.close()
+
+        with TemporaryDirectory() as folder:
+            saved = Path(folder) / "lookups.zip"
+            save_campaign_lookup_files(saved, [
+                ("Saved B2.xlsx", database(2, ["001", "002", "003"])),
+                ("Saved B4.xlsx", database(4, ["004"])),
+            ])
+            with patch("branding.render_bank_branding"), \
+                    patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", saved), \
+                    patch("streamlit.file_uploader", side_effect=lambda label, **kw: uploads.get(kw["key"])), \
+                    patch("streamlit.download_button") as downloads:
+                app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                self.assertEqual(ticket_counts(downloads), {"SBC Cards B2": 2, "SBC Cards B4": 1})
+                uploads[lookup_key].append(Upload("Today B4.xlsx", b4))
+                downloads.reset_mock()
+                app.run(timeout=20)
+                self.assertEqual(ticket_counts(downloads), {"SBC Cards B2": 2, "SBC Cards B4": 2})
+                uploads[lookup_key][-1] = Upload("Today B4.xlsx", database(4, []))
+                downloads.reset_mock()
+                app.run(timeout=20)
+                self.assertEqual(ticket_counts(downloads), {"SBC Cards B2": 2, "SBC Cards B4": 0})
+
     def test_summary_workbook_totals_survive_database_upload(self):
         from streamlit.testing.v1 import AppTest
 

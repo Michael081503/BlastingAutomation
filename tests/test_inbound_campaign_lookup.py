@@ -159,6 +159,18 @@ class CampaignLookupTests(unittest.TestCase):
                          [("SBC Mindanao", 1, 0), ("SBC R3", 2, 0)])
         self.assertEqual(customers.records[0].source_values[1], "SBC Region 3")
 
+    def test_bucket_ticket_counts_use_account_keys_even_without_contacts(self):
+        data = csv_bytes(("Account No.", "Account Key", "Bucket Code", "Account Status Code", "Email"), [
+            ("Customer A", "0001", "B2", "A", "one@example.com"),
+            ("Customer A", "0001", "B2", "Active", "other@example.com"),
+            ("Customer A", "0002", "B2", "A", ""),
+            ("Customer B", "0003", "4", "Closed", "closed@example.com"),
+            ("Customer C", "0004", "6", "A", "outside@example.com"),
+            ("Customer D", "", "B2", "A", "no-key@example.com"),
+        ])
+        lookup = build_email_campaign_lookup([("Current.csv", data)])
+        self.assertEqual(lookup.active_ticket_counts, {"SBC Cards B2": 2, "SBC Cards B4": 0})
+
     def test_bad_lookup_is_rejected_instead_of_using_a_partial_index(self):
         for name, data in (("bad.xlsx", b"broken"), ("wrong.csv", b"email,Unrelated\nclient@example.com,test\n")):
             with self.subTest(name=name), self.assertRaises(InboundReplyError):
