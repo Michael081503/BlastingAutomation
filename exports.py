@@ -18,6 +18,7 @@ from openpyxl import Workbook
 from automation import (
     AutomationError,
     CAMPAIGN_SOURCE_UID_HEADER,
+    PTP_DATE_HEADER,
     SOURCE_ID_HEADERS,
     _csv_header,
     assignment_scheme_level,
@@ -412,6 +413,10 @@ def _build_channel_files(
         if reco:
             rows = [{**row, "doclass": doclass} for row in rows]
         channel_headers = email_headers if channel == "email" else headers
+        # Sort and assign agents using the balance before putting the PTP date in OB.
+        for row in rows:
+            if PTP_DATE_HEADER in row:
+                row["OB"] = row[PTP_DATE_HEADER]
         data = fill_csv_template(_csv_header(channel_headers), rows, encoding=encoding, doclass=doclass)
         files.append(ExportFile(
             key=f"{group_key}_{channel}",

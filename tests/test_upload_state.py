@@ -289,7 +289,8 @@ class ClearUploadPageTests(unittest.TestCase):
             upcoming = app.session_state["reco_ptp_result"][1]
             self.assertEqual((upcoming.summary[0]["BP matched"], upcoming.summary[0]["FFUP matched"]), (0, 1))
             self.assertTrue(all("Promo" in file.headers and "PTPDate" not in file.headers
-                                and file.records[0]["product"] == date(2026, 12, 3) for file in upcoming.files))
+                                and file.records[0]["OB"] == date(2026, 12, 3)
+                                and file.records[0]["product"] is None for file in upcoming.files))
             self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
             self.assertTrue(any("Area exports are split into R3 and Mindanao." in message.value for message in app.caption))
             self.assertTrue(any("CMS Taggings first" in message.value for message in app.caption))

@@ -144,7 +144,7 @@ def render_reco_ptp(inputs=None) -> None:
         st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
             f"{PTP_FOLLOW_UP} covers today through the cutoff. {PTP_PAST_DUE} covers dates before today. "
-            "Both use Promo for the source PTP date."
+            "Both put the source PTP date in OB and the product in Promo."
         )
         st.caption(
             "CHCode uses the workbook’s CMS Taggings first. Monthly shows the matching agent name. "

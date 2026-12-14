@@ -64,10 +64,10 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                     review.close()
 
     def test_selected_sheets_generate_separate_channel_files_per_date_group_and_destination(self):
-        def database_row(account, placement, product, area=None):
-            return (account, f"Card-{account}", placement, product, area, f"{account}@example.com", "09171234567")
+        def database_row(account, placement, product, area=None, *, balance=100):
+            return (account, f"Card-{account}", placement, product, area, f"{account}@example.com", "09171234567", balance)
 
-        headers = ("account", "card_no", "placement", "product", "Area", "email", "phone_1")
+        headers = ("account", "card_no", "placement", "product", "Area", "email", "phone_1", "OB")
         geo = workbook_bytes(("OVERALL", headers, [
             database_row("001", "Level 6", "BEL", "region 3"),
             database_row("002", None, "CSL", "Mindanao"),
@@ -77,7 +77,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         reco = workbook_bytes(("OVERALL", headers, [
             database_row("003", "Level 6", " bel "),
             database_row("004", "Level 1", "CARDS"),
-            database_row("005", "Level 5", "MC"),
+            database_row("005", "Level 5", "MC", balance=900),
             database_row("006", "Recovery (L6 Unsecured)", "CARDS"),
             database_row("007", None, "SLA"),
             database_row("008", "Level 6", None),
@@ -88,6 +88,11 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             database_row("013", "Level 1", "BEL"),
         ]))
         today, past, future = date(2026, 12, 10), date(2026, 12, 9), date(2026, 12, 12)
+        ob_dates = {past: "December 9, 2026", today: "December 10, 2026", future: "December 12, 2026"}
+        products = {
+            "001": "BEL", "002": "CSL", "003": " bel ", "004": "CARDS", "005": "CARDS",
+            "006": "CARDS", "007": "SLA", "008": "PL", "012": "CARDS", "013": "PL",
+        }
         promises = [
             (account, f"Card-{account}", promise_date, fallback_product)
             for account, promise_date, fallback_product in [
@@ -104,7 +109,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         )
         result = prepare_ptp_outputs(source, ("NO PAY", "PAID"), geo, reco, today=today)
         destinations = {
-            "NO PAY - FFUP - PL Recovery": (["003", "013"], today), "NO PAY - FFUP - L1": (["004", "005"], today),
+            "NO PAY - FFUP - PL Recovery": (["003", "013"], today), "NO PAY - FFUP - L1": (["005", "004"], today),
             "NO PAY - BP - R3": (["001"], past), "NO PAY - BP - PL Recovery": (["007", "008"], past),
             "NO PAY - FFUP - MINDANAO": (["002"], future), "NO PAY - FFUP - R3": (["012"], future),
             "NO PAY - FFUP - L6": (["006"], future), "PAID - L1": (["004"], None),
@@ -121,25 +126,31 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                 with self.subTest(filename=filename):
                     reader = csv.DictReader(StringIO(archive.read(filename).decode("utf-8-sig")))
                     rows = list(reader)
-                    self.assertCountEqual([row["primary_key"] for row in rows], [f"\t{account}" for account in accounts])
+                    self.assertEqual([row["primary_key"] for row in rows], [f"\t{account}" for account in accounts])
                     self.assertNotIn("PTPDate", reader.fieldnames)
-                    self.assertEqual({row["Promo"] for row in rows}, {promise_date.isoformat() if promise_date else "CARDS"})
+                    self.assertEqual([row["Promo"] for row in rows], [products[account] for account in accounts])
+                    self.assertEqual({row["OB"] for row in rows}, {ob_dates.get(promise_date, "100")})
             placement_counts, errors = csv_placement_counts([(name, archive.read(name)) for name in archive.namelist()])
             self.assertFalse(errors)
             self.assertIn({"Placement": "PL Recovery", "Email": 4, "Viber": 4}, placement_counts)
         with ZipFile(BytesIO(build_excel_zip(result.files))) as archive:
             self.assertEqual(set(archive.namelist()), {f"{filename[:-4]}.xlsx" for filename in expected})
-            for filename, (_, promise_date) in expected.items():
+            for filename, (accounts, promise_date) in expected.items():
                 with self.subTest(filename=filename):
                     workbook = load_workbook(BytesIO(archive.read(f"{filename[:-4]}.xlsx")), read_only=True)
                     try:
-                        columns, *rows = workbook.active.values
+                        header, *rows = workbook.active.iter_rows()
+                        columns = [cell.value for cell in header]
                         self.assertNotIn("PTPDate", columns)
-                        promo_values = [row[columns.index("Promo")] for row in rows]
+                        self.assertEqual([row[columns.index("primary_key")].value for row in rows], accounts)
+                        self.assertEqual([row[columns.index("Promo")].value for row in rows],
+                                         [products[account] for account in accounts])
+                        ob_cells = [row[columns.index("OB")] for row in rows]
                         if promise_date:
-                            self.assertEqual({value.date() for value in promo_values}, {promise_date})
+                            self.assertEqual({cell.value.date() for cell in ob_cells}, {promise_date})
+                            self.assertEqual({cell.number_format for cell in ob_cells}, {"[$-409]mmmm d, yyyy"})
                         else:
-                            self.assertEqual(set(promo_values), {"CARDS"})
+                            self.assertEqual({cell.value for cell in ob_cells}, {100})
                     finally:
                         workbook.close()
         summary = result.summary[0]
@@ -207,7 +218,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                     for row in csv_rows:
                         account = row["primary_key"].strip()
                         csv_assignments[account] = row["Terms"].strip(), row["CHCode"], row["Monthly"]
-                        self.assertEqual(row["Promo"], today.isoformat())
+                        self.assertEqual(row["OB"], "December 9, 2026")
                     workbook = load_workbook(BytesIO(excel_zip.read(f"{filename}.xlsx")), read_only=True)
                     try:
                         columns, *rows = workbook.active.values
@@ -215,7 +226,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                         for values in rows:
                             row = dict(zip(columns, values))
                             excel_assignments[row["primary_key"]] = row["Terms"], row["CHCode"], row["Monthly"] or ""
-                            self.assertEqual(row["Promo"].date(), today)
+                            self.assertEqual(row["OB"].date(), today)
                     finally:
                         workbook.close()
                 self.assertEqual(csv_assignments, expected)

@@ -37,7 +37,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 8
+PTP_OUTPUT_VERSION = 10
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -361,7 +361,6 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date
-                    record["product"] = promise_date  # The export template maps this field to Promo.
                     date_group = PTP_PAST_DUE if promise_date < today else PTP_FOLLOW_UP
                 groups[date_group, destination].append(record)
         placements = sorted({match.placement for match in matches})

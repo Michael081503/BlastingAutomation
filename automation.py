@@ -70,6 +70,7 @@ TARGET_HEADERS = tuple(FIELD_MAPPING.values())
 DERIVED_TEMPLATE_HEADERS = ("doclass",)
 ASSIGNMENT_TEMPLATE_HEADERS = ("Monthly", "Terms")
 PTP_DATE_HEADER = "PTPDate"
+PTP_OB_EXCEL_FORMAT = "[$-409]mmmm d, yyyy"
 GEO_DOCLASS_BY_AREA = {
     "mindanao": "SBC GEO Mindanao",
     "r3": "SBC GEO R3",
@@ -668,7 +669,9 @@ def write_typed_template_sheet(
                 value = _identifier(value, "General")
             cell = cells[position]
             _write_excel_value(cell, value, target)
-            if isinstance(value, datetime):
+            if target == "OB" and isinstance(value, date) and PTP_DATE_HEADER in record:
+                cell.number_format = PTP_OB_EXCEL_FORMAT
+            elif isinstance(value, datetime):
                 cell.number_format = "yyyy-mm-dd hh:mm:ss"
         sheet.append(cells)
     return sheet
@@ -695,6 +698,10 @@ def excel_template_to_csv(template: bytes, sheet_name: str, header_row: int) -> 
         workbook.close()
 
 
+def format_ptp_date(value: date) -> str:
+    return f"{value:%B} {value.day}, {value.year}"
+
+
 def fill_csv_template(
     template: bytes, records: list[dict[str, Any]], *, encoding: str = "cp1252",
     doclass: str | None = None,
@@ -709,7 +716,9 @@ def fill_csv_template(
         row = [""] * len(headers)
         for target, position in positions.items():
             value = (doclass if doclass is not None else geo_doclass(record.get("AREA"))) if target == "doclass" else record.get(target)
-            if isinstance(value, (date, datetime)):
+            if target == "OB" and isinstance(value, date) and PTP_DATE_HEADER in record:
+                value = format_ptp_date(value)
+            elif isinstance(value, (date, datetime)):
                 value = value.isoformat(sep=" ") if isinstance(value, datetime) else value.isoformat()
             row[position] = "" if value is None else value
         writer.writerow(row)
