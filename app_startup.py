@@ -13,7 +13,7 @@ from time import sleep
 if "_REFRESH_LOCK" not in globals():
     _REFRESH_LOCK = RLock()
 STARTUP_RECOVERY_VERSION = 1
-STARTUP_INTERFACE_VERSION = 13
+STARTUP_INTERFACE_VERSION = 15
 _MAX_REFRESH_ATTEMPTS = 3
 
 
@@ -93,11 +93,12 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
             "GEO_RECO_AGENTS", "GEO_RECO_CYCLE_START",
             "GEO_AGENTS", "GEO_AGENT_ROSTER_VERSION",
             "RECO_DOCLASS_BY_FILENAME",
-            "NEW_ENDO_OUTPUT_FILENAMES", "NEW_ENDO_AGENT_CODES",
+            "NEW_ENDO_OUTPUT_FILENAMES", "NEW_ENDO_AGENT_CODES", "NEW_ENDO_CMS_AGENT_NAMES",
             "GEO_OUTPUT_FILENAMES.mindanao_qualified_cards", "GEO_OUTPUT_FILENAMES.r3_qualified_cards",
         ), ()),
         ("automation", (
-            "MAPPING_VERSION", "OPTIONAL_FIELD_MAPPING", "CSV_OUTPUT_ENCODINGS",
+            "MAPPING_VERSION", "OPTIONAL_FIELD_MAPPING", "OPTIONAL_FIELD_MAPPING.CMS", "CMS_TAGGINGS_HEADER",
+            "CSV_OUTPUT_ENCODINGS",
             "CAMPAIGN_SOURCE_UID_HEADER", "SOURCE_ID_HEADERS",
             "ASSIGNMENT_SCHEME_VERSION", "assignment_scheme_level",
             "NEW_ENDO_SOURCE_VERSION",
@@ -148,7 +149,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
             "GEO_AGENT_AVAILABILITY_VERSION",
             "RECO_DOCLASS_VERSION", "reco_doclass", "ExportFile.__dataclass_fields__.doclass",
             "SOURCE_MEMBERSHIP_VERSION", "source_account_counts", "validate_source_exports",
-            "SOURCE_CMS_TAGGING_VERSION",
+            "SOURCE_CMS_TAGGING_VERSION", "new_endo_cms_assignment",
             "NEW_ENDO_COMBINED_OUTPUT_VERSION", "NEW_ENDO_GROUP_LABELS", "build_new_endo_exports",
             "ExportFile.__dataclass_fields__.protect_csv_phone",
         ), ("email_validation", "export_config", "automation", "agent_cycle")),

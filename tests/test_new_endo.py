@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import csv
+import os
 from datetime import datetime
 import unittest
 from io import BytesIO, StringIO
@@ -19,6 +20,7 @@ from automation import (
 )
 from export_config import GEO_AGENTS, GEO_RECO_AGENTS
 from exports import (
+    _new_endo_cms_assignments,
     build_csv_zip, build_export_csv, build_export_excel, build_geo_exports,
     build_negative_exports, build_new_endo_exports, build_sheet_exports,
     source_account_counts, validate_source_exports,
@@ -183,6 +185,67 @@ class NewEndoMappingTests(unittest.TestCase):
 
 
 class CombinedNewEndoTests(unittest.TestCase):
+    def test_private_cms_aliases_match_a_known_code(self):
+        aliases = '{"example-private-tag": "JBARUA"}'
+        with patch.dict(os.environ, {"BLASTING_NEW_ENDO_CMS_ALIASES": aliases}):
+            self.assertEqual(_new_endo_cms_assignments()["exampleprivatetag"], ("BARUA, JEHAN A.", "JBARUA"))
+
+    def test_cms_upload_uses_exact_roster_names_and_flags_unresolved_codes(self):
+        cases = [
+            ("ABESCAO", "ESCAÑO, ANTHON BUGAYONG", "ABESCAO"),
+            ("  miureta  ", "URETA, MIKE H.", "MIURETA"),
+            ("MVROYOL", "ROYOL, MARY LUZBHEL", "MVROYOL"),
+            ("UNLISTED-TAG", "", ""),
+            ("UNKNOWN-CMS", "", ""),
+            (None, "", ""),
+        ]
+
+        def cms_upload(area, tag_header, include_cms=False):
+            workbook = Workbook()
+            sheet = workbook.active
+            extra_headers = ["CMS"] if include_cms else []
+            extra_values = ["RPMATOL"] if include_cms else []
+            sheet.append(["Account Code", "Product", "Level", tag_header, "TAG TO", "Email", "Phone", "Area",
+                          *extra_headers])
+            for index, (tag, _, _) in enumerate(cases, 1):
+                sheet.append([f"{index:04}", "CARDS", "Level 6", tag, "AMRANCELI",
+                              f"sample{index}@example.com", "09171234567", area, *extra_values])
+            output = BytesIO()
+            workbook.save(output)
+            workbook.close()
+            return Upload(output.getvalue())
+
+        headers = [header for header in DEFAULT_TEMPLATE_HEADERS if header not in {"Monthly", "CHCode"}]
+        uploads = {"template_upload": Upload((",".join(headers) + "\n").encode(), "custom.csv")}
+        expected = {f"{index:04}": (name, code) for index, (_, name, code) in enumerate(cases, 1)}
+        scenarios = [
+            ("CMS", None, False),
+            ("CMS", "Mindanao", False),
+            ("CMS Taggings", None, False),
+            (" CMS Taggings ", None, True),
+        ]
+        with patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: uploads.get(kwargs["key"])):
+            app = AppTest.from_file(str(ROOT / "app.py"))
+            for tag_header, area, include_cms in scenarios:
+                uploads["source_upload"] = cms_upload(area, tag_header, include_cms)
+                app.run(timeout=20)
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                self.assertTrue(any("2 rows with an unknown or shared CMS value" in warning.value for warning in app.warning))
+                result = app.session_state["result"]
+                self.assertEqual(result["new_endo"], area is None)
+                self.assertEqual(len(result["files"]), 1 if area is None else 2)
+                for file in result["files"]:
+                    self.assertEqual({row["primary_key"]: (row["Monthly"], row["CHCode"])
+                                      for row in csv_rows(file)}, expected)
+                    workbook = load_workbook(BytesIO(build_export_excel(file)))
+                    try:
+                        headers, *rows = workbook.active.values
+                        account, name, code = (headers.index(label) for label in ("primary_key", "Monthly", "CHCode"))
+                        self.assertEqual({row[account]: (row[name] or "", row[code] or "") for row in rows}, expected)
+                    finally:
+                        workbook.close()
+
     def test_saved_agent_names_supply_chcode_in_new_endo_and_geo_downloads(self):
         tags = [
             ("CALIMQUIM, JULIUS SANCHEZ", "JSCALIMQUIM"),

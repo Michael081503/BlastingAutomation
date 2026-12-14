@@ -14,14 +14,15 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 13:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 15:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
 from branding import BANK_ICON, workspace_page
 from export_config import (
     CHANNEL_SUFFIXES, GEO_AGENTS, GEO_OUTPUT_FILENAMES, GEO_ZIP_FILENAME,
-    NEW_ENDO_AGENT_CODES, NEW_ENDO_OUTPUT_FILENAMES, OUTPUT_FILENAMES, RECO_DOCLASS_BY_FILENAME, ZIP_FILENAME,
+    NEW_ENDO_AGENT_CODES, NEW_ENDO_CMS_AGENT_NAMES, NEW_ENDO_OUTPUT_FILENAMES,
+    OUTPUT_FILENAMES, RECO_DOCLASS_BY_FILENAME, ZIP_FILENAME,
 )
 from exports import (
     GEO_FILENAME_CONFIG_VERSION, GEO_GROUP_LABELS, GEO_REVIEW_GROUP_KEYS, GROUP_LABELS, REVIEW_GROUP_KEYS,
@@ -29,7 +30,8 @@ from exports import (
     EXCEL_EXPORT_VERSION, CAMPAIGN_OUTPUT_FORMAT_VERSION, CSV_CAMPAIGN_DEFAULT_VERSION,
     EXCEL_SAFE_CSV_VERSION, build_export_csv, build_csv_zip,
     RECO_DOCLASS_VERSION, GEO_FIXED_AGENTS_VERSION, GEO_AGENT_AVAILABILITY_VERSION,
-    SOURCE_CMS_TAGGING_VERSION, SOURCE_MEMBERSHIP_VERSION, source_account_counts, validate_source_exports,
+    SOURCE_CMS_TAGGING_VERSION, SOURCE_MEMBERSHIP_VERSION, new_endo_cms_assignment,
+    source_account_counts, validate_source_exports,
     NEW_ENDO_COMBINED_OUTPUT_VERSION, NEW_ENDO_GROUP_LABELS, build_new_endo_exports,
     build_excel_zip, build_export_excel,
     build_geo_exports, build_negative_exports, build_sheet_exports,
@@ -47,6 +49,7 @@ from pages.RECO_PTP import render_reco_ptp
 from automation import (
     CSV_OUTPUT_ENCODINGS,
     DEFAULT_TEMPLATE_HEADERS,
+    CMS_TAGGINGS_HEADER,
     FIELD_MAPPING,
     CAMPAIGN_SOURCE_UID_HEADER,
     MAPPING_VERSION,
@@ -155,10 +158,13 @@ def render_workbook_page() -> None:
     blank_template = st.session_state["blank_template"]
 
     with st.sidebar.expander("Field mapping"):
+        agent_fields = {
+            "cms": (f"{CMS_TAGGINGS_HEADER} / CMS", "Monthly / CHCode"),
+            "cms_tagging": ("TAG TO / CMS TAGGING / TAGGING", "CHCode"),
+        }
         st.dataframe(
             pd.DataFrame(
-                [("TAG TO / CMS TAGGING / TAGGING" if target == "cms_tagging" else source,
-                  "CHCode" if target == "cms_tagging" else campaign_output_headers([target])[0])
+                [agent_fields.get(target, (source, campaign_output_headers([target])[0]))
                  for source, target in {**FIELD_MAPPING, **OPTIONAL_FIELD_MAPPING}.items()],
                 columns=["Source header", "Template header"],
             ),
@@ -334,7 +340,8 @@ def render_workbook_page() -> None:
         if missing_fields:
             st.info("Available values will be copied. These fields are missing from the source and will stay blank: " + ", ".join(missing_fields))
         geo = source_info.has_area
-        source_tagged = "cms_tagging" in source_info.available_fields
+        cms_tagged = "cms" in source_info.available_fields
+        source_tagged = cms_tagged or "cms_tagging" in source_info.available_fields
         tagged_mapped = None
         new_endo = False
         if source_tagged and can_prepare:
@@ -360,7 +367,21 @@ def render_workbook_page() -> None:
         else:
             st.session_state.pop("new_endo_source_cache", None)
         assignment_date, agents = None, None
-        if source_tagged:
+        if cms_tagged:
+            assignment_panel.caption(
+                "CMS Taggings, or CMS if that column is absent, fills Monthly with the full agent name "
+                "and CHCode with the agent code from the roster."
+            )
+            if tagged_mapped is not None:
+                unresolved = sum(
+                    record["cms"] is not None and new_endo_cms_assignment(record["cms"])[1] is None
+                    for record in tagged_mapped.records
+                )
+                if unresolved:
+                    assignment_panel.warning(
+                        f"Monthly and CHCode are blank for {unresolved:,} rows with an unknown or shared CMS value."
+                    )
+        elif source_tagged:
             assignment_panel.caption(
                 "CHCode uses TAG TO first, then CMS TAGGING or TAGGING when TAG TO is absent. "
                 "Saved agent names are converted to their CMS codes."
@@ -431,7 +452,8 @@ def render_workbook_page() -> None:
         (RECO_DOCLASS_VERSION, tuple(RECO_DOCLASS_BY_FILENAME.items())) if not geo else None,
         tuple(source_columns.items()) if source_columns is not None else None,
         NEW_ENDO_COMBINED_OUTPUT_VERSION, new_endo, tuple(NEW_ENDO_OUTPUT_FILENAMES.items()),
-        (SOURCE_CMS_TAGGING_VERSION, tuple(NEW_ENDO_AGENT_CODES.items())) if source_tagged else None,
+        (SOURCE_CMS_TAGGING_VERSION, tuple((NEW_ENDO_CMS_AGENT_NAMES if cms_tagged else NEW_ENDO_AGENT_CODES).items()))
+        if source_tagged else None,
     )
     previous_result = st.session_state.get("result")
     if previous_result is not None and previous_result.get("signature") != signature:

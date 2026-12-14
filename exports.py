@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import re
 import csv
+import json
+import os
 import unicodedata
 from datetime import date, datetime
 from collections import Counter, defaultdict
@@ -39,7 +41,8 @@ from automation import (
 )
 from export_config import (
     CHANNEL_SUFFIXES, GEO_AGENTS, GEO_OUTPUT_FILENAMES, GEO_ZIP_FILENAME,
-    NEW_ENDO_AGENT_CODES, NEW_ENDO_OUTPUT_FILENAMES, OUTPUT_FILENAMES, RECO_DOCLASS_BY_FILENAME, ZIP_FILENAME,
+    NEW_ENDO_AGENT_CODES, NEW_ENDO_CMS_AGENT_NAMES, NEW_ENDO_OUTPUT_FILENAMES,
+    OUTPUT_FILENAMES, RECO_DOCLASS_BY_FILENAME, ZIP_FILENAME,
 )
 from email_validation import validated_email
 from phone_validation import first_valid_phone
@@ -77,7 +80,7 @@ GEO_FIXED_AGENTS_VERSION = 1
 GEO_AGENT_AVAILABILITY_VERSION = 1
 RECO_DOCLASS_VERSION = 1
 SOURCE_MEMBERSHIP_VERSION = 1
-SOURCE_CMS_TAGGING_VERSION = 4
+SOURCE_CMS_TAGGING_VERSION = 5
 NEW_ENDO_COMBINED_OUTPUT_VERSION = 1
 NEW_ENDO_GROUP_LABELS = {
     "cards_level_1": "NEW ENDO / CARDS / Level 1",
@@ -87,6 +90,7 @@ NEW_ENDO_GROUP_LABELS = {
     "cards_review": "NEW ENDO / CARDS / Other or missing placement (review)",
 }
 SOURCE_ACCOUNT_FIELDS = ("primary_key", "cardnumber", "indexoneuid")
+SOURCE_AGENT_FIELDS = frozenset({"cms", "cms_tagging"})
 AREA_LABELS = {"mindanao": "Mindanao", "r3": "R3", "area_review": "Other or missing Area (review)"}
 GEO_PRODUCT_GROUP_LABELS = {
     "qualified_cards": "QUALIFIED / CARDS",
@@ -372,6 +376,37 @@ def _source_agent_code(value: Any) -> Any:
     return _SOURCE_AGENT_TAGS.get(_source_agent_tag_key(value), value)
 
 
+def _new_endo_cms_assignments() -> dict[str, tuple[str, str]]:
+    agents = {normalize_header(code): (name, code) for code, name in NEW_ENDO_CMS_AGENT_NAMES.items()}
+    matches = {key: {assignment} for key, assignment in agents.items()}
+    try:
+        aliases = json.loads(os.environ.get("BLASTING_NEW_ENDO_CMS_ALIASES", "{}"))
+    except json.JSONDecodeError:
+        aliases = {}
+    if isinstance(aliases, dict):
+        for alias, code in aliases.items():
+            alias_key = normalize_header(alias)
+            if alias_key and isinstance(code, str) and (assignment := agents.get(normalize_header(code))):
+                matches.setdefault(alias_key, set()).add(assignment)
+    return {key: next(iter(assignments)) for key, assignments in matches.items() if len(assignments) == 1}
+
+
+_NEW_ENDO_CMS_ASSIGNMENTS = _new_endo_cms_assignments()
+
+
+def new_endo_cms_assignment(value: Any) -> tuple[str | None, str | None]:
+    """Resolve a CMS or agent code to one exact roster name and agent code."""
+    return _NEW_ENDO_CMS_ASSIGNMENTS.get(normalize_header(value), (None, None))
+
+
+def _with_source_agent(record: dict[str, Any]) -> dict[str, Any]:
+    if "cms" in record:
+        name, code = new_endo_cms_assignment(record["cms"])
+    else:
+        name, code = record.get("cms_agent_name"), _source_agent_code(record.get("cms_tagging"))
+    return {**record, "Monthly": name, "Terms": code}
+
+
 def _build_channel_files(
     template: bytes,
     records: list[dict[str, Any]],
@@ -386,18 +421,19 @@ def _build_channel_files(
     if not records:
         return []
     records = sorted(records, key=lambda record: ob_sort_key(record.get("OB")), reverse=True)
-    automatic_records = [record for record in records if "cms_tagging" not in record]
+    automatic_records = [record for record in records if SOURCE_AGENT_FIELDS.isdisjoint(record)]
     source_tagged = len(automatic_records) != len(records)
     assigned = iter(assign_agents_to_accounts(automatic_records, agents)) if agents is not None and automatic_records else None
     records = [
-        {**record, "Terms": _source_agent_code(record["cms_tagging"]), "Monthly": record.get("cms_agent_name")}
-        if "cms_tagging" in record
+        _with_source_agent(record) if SOURCE_AGENT_FIELDS.intersection(record)
         else next(assigned) if assigned is not None else record
         for record in records
     ]
     headers = csv_template_headers(template)
-    required = [("Monthly", "Monthly"), ("Terms", "CHCode")] if agents is not None and automatic_records else []
-    if source_tagged and not required:
+    required = []
+    if assigned is not None or any("cms" in record for record in records):
+        required.append(("Monthly", "Monthly"))
+    if assigned is not None or source_tagged:
         required.append(("Terms", "CHCode"))
     if reco:
         required.append(("doclass", "doclass"))
@@ -514,7 +550,10 @@ def build_new_endo_exports(
     template = _csv_export_template(template, sheet_name, header_row, template_extension)
     headers = csv_template_headers(template)
     positions = template_column_positions(headers)
-    missing = [header for target, header in (("Terms", "CHCode"), ("doclass", "doclass")) if target not in positions]
+    required = [("Terms", "CHCode"), ("doclass", "doclass")]
+    if any("cms" in record for record in records):
+        required.insert(0, ("Monthly", "Monthly"))
+    missing = [header for target, header in required if target not in positions]
     if missing:
         output = StringIO(newline="")
         csv.writer(output).writerow([*headers, *missing])
@@ -531,9 +570,8 @@ def build_new_endo_exports(
         else:
             key = "bel" if normalize_header(product) == "bel" else "other_products"
         groups[key].append({
-            **record, "product": product, "email": validated_email(record.get("email")),
+            **_with_source_agent(record), "product": product, "email": validated_email(record.get("email")),
             "phone": first_valid_phone(record.get("phone")),
-            "Terms": _source_agent_code(record.get("cms_tagging")), "Monthly": None,
         })
     files = []
     for key, records_in_group in groups.items():

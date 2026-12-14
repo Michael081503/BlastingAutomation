@@ -23,7 +23,8 @@ from autostat import _account_precision_risk, account_number_text
 from email_validation import validated_email
 from export_config import GEO_AGENTS, NEW_ENDO_AGENT_CODES
 from exports import (
-    ExportFile, _level, _source_agent_code, build_sheet_exports, export_filename, source_account_counts,
+    ExportFile, _level, _source_agent_code, build_sheet_exports, export_filename, new_endo_cms_assignment,
+    source_account_counts,
     validate_source_exports,
 )
 from folder_output import MANILA_TIMEZONE
@@ -37,7 +38,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 10
+PTP_OUTPUT_VERSION = 11
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -103,7 +104,8 @@ def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None
                 return number, columns
         else:
             workbook_tag = next(
-                (index for index, value in enumerate(row) if normalize_header(value) == "cmstaggings"), None,
+                (index for index, value in enumerate(row) if normalize_header(value) == "cmstaggings"),
+                columns.get("cms_tagging", columns.get("cms")),
             )
             if workbook_tag is not None:
                 columns["cms_tagging"] = workbook_tag
@@ -244,12 +246,18 @@ def _campaign_record(
     record = dict(matches[0].fields)
     record["product"] = _matched_product(matches[0], source_product)
     record.pop("cms_tagging", None)
+    if _is_blank(record.get("cms")):
+        record.pop("cms", None)
     tag = source_tag or next(
         (str(value).strip() for match in matches if not _is_blank(value := match.fields.get("cms_tagging"))), "",
     )
-    if tag:
-        code = _source_agent_code(tag)
-        reassigned_code = PTP_AGENT_CODE_OVERRIDES.get((code or "").casefold())
+    code = _source_agent_code(tag)
+    reassigned_code = PTP_AGENT_CODE_OVERRIDES.get(normalize_header(code))
+    if "cms" in record and not (source_tag or reassigned_code):
+        _, cms_code = new_endo_cms_assignment(record["cms"])
+        cms_code = cms_code or _source_agent_code(record["cms"])
+        reassigned_code = PTP_AGENT_CODE_OVERRIDES.get(normalize_header(cms_code))
+    if tag or reassigned_code:
         record["cms_tagging"] = reassigned_code or tag
         if source_tag or reassigned_code:
             record.pop("cms", None)

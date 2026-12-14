@@ -38,7 +38,8 @@ FIELD_MAPPING = {
     "phone_1": "phone",
     "Christmas Amnesty": "ChristmasAmnesty",
 }
-OPTIONAL_FIELD_MAPPING = {"Area": "AREA", "CMS TAGGING": "cms_tagging"}
+OPTIONAL_FIELD_MAPPING = {"Area": "AREA", "CMS": "cms", "CMS TAGGING": "cms_tagging"}
+CMS_TAGGINGS_HEADER = "CMS Taggings"
 CAMPAIGN_SOURCE_UID_HEADER = "index_one_uid"
 SOURCE_ID_HEADERS = (CAMPAIGN_SOURCE_UID_HEADER, "index_one_id", "indexonuid")
 SOURCE_ALIASES = {
@@ -55,7 +56,7 @@ SOURCE_ALIASES = {
     "Area": ("Region",),
     "CMS TAGGING": ("TAGGING", "TAG TO"),
 }
-MAPPING_VERSION = 13
+MAPPING_VERSION = 15
 ASSIGNMENT_SCHEME_VERSION = 1
 NEW_ENDO_SOURCE_VERSION = 1
 TAG_TO_CHCODE_VERSION = 1
@@ -181,6 +182,8 @@ def geo_doclass(area: Any) -> str | None:
 
 
 def _source_aliases(source: str, normalized_headers: list[str] | tuple[str, ...] = ()) -> set[str]:
+    if source == "CMS" and (taggings_header := normalize_header(CMS_TAGGINGS_HEADER)) in normalized_headers:
+        return {taggings_header}
     if source == "CMS TAGGING" and "tagto" in normalized_headers:
         return {"tagto"}
     target = {**FIELD_MAPPING, **OPTIONAL_FIELD_MAPPING}.get(source, source)
@@ -325,6 +328,8 @@ def _column_lookup(
     elif source_columns is not None and set(source_columns) - set(fields.values()):
         raise AutomationError("The source-column mapping contains an unknown template field.")
     for source, target in fields.items():
+        if not template and target == "cms_tagging" and "cms" in positions:
+            continue
         if not template and source_columns is not None and target in source_columns:
             column = source_columns[target]
             if column is None:
@@ -438,7 +443,7 @@ def read_source(
                     )
                 if target == "phone":
                     value = first_valid_phone(value)
-                elif target in IDENTIFIER_FIELDS:
+                elif target in IDENTIFIER_FIELDS or target == "cms":
                     value = _identifier(value, cell.number_format)
                 elif target == "email":
                     email = validated_email(value)

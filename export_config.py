@@ -118,6 +118,14 @@ NEW_ENDO_AGENT_CODES: dict[str, str | None] = {
     "BALBIRAN, FAMELA FAYE ROSALES": "FRBALBIRAN",
 }
 
+# Canonical names for the published agent codes used by CMS Taggings.
+NEW_ENDO_CMS_AGENT_NAMES = {
+    **{code: name for name, code in NEW_ENDO_AGENT_CODES.items() if code},
+    "MVROYOL": "ROYOL, MARY LUZBHEL",
+    "SPMADRID": "BALBIRAN, FAMELA FAYE ROSALES",
+}
+
+
 # Default destination for "Save files to folder". Relative paths start here in the project.
 # You can also change this folder in the app before saving.
 OUTPUT_FOLDER = "output"

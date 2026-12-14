@@ -169,6 +169,40 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         finally:
             review.close()
 
+    def test_reassigns_spmadrid_from_cms_columns_in_ptp_and_lookup_workbooks(self):
+        today = date(2026, 12, 9)
+        headers = ("account", "placement", "Area", "email", "phone_1")
+        geo = workbook_bytes(("OVERALL", (*headers, "CMS"), [
+            ("001", "Level 1", "R3", "geo1@example.com", "09171234567", " SPMADRID "),
+            ("002", "Level 1", "R3", "geo2@example.com", "09171234567", "SPMADRID"),
+            ("003", "Level 1", "R3", "geo3@example.com", "09171234567", "KTONGCO"),
+        ]))
+        reco = workbook_bytes(("OVERALL", (*headers, "CMS Taggings"), [
+            ("004", "Level 6", None, "reco4@example.com", "09171234567", "SPMADRID"),
+            ("005", "Level 6", None, "reco5@example.com", "09171234567", "KTONGCO"),
+        ]))
+        source = workbook_bytes(("NO PAY", ("account", "PTP Date", "CMS"), [
+            (f"{number:03}", today, tag)
+            for number, tag in enumerate((None, "APMAMARIL", None, None, "spMadrid"), 1)
+        ]))
+        result = prepare_ptp_outputs(source, ("NO PAY",), geo, reco, today=today,
+                                     agent_orders={"GEO": (), "RECO": ()})
+
+        balbiran = ("FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES")
+        expected = {
+            "001": balbiran,
+            "002": ("APMAMARIL", "MAMARIL, ANDREA PABLO"),
+            "003": ("KTONGCO", "TONGCO, KEVIN GABRIEL"),
+            "004": balbiran,
+            "005": balbiran,
+        }
+        for channel in ("email", "viber"):
+            self.assertEqual({
+                row["primary_key"]: (row["Terms"], row["Monthly"])
+                for file in result.files if file.channel == channel for row in file.records
+            }, expected)
+        self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 0)
+
     def test_workbook_tags_take_priority_then_use_lookup_tags_or_assign_agents_in_both_formats(self):
         today = date(2026, 12, 9)
         headers = ("account", "card_no", "placement", "Area", "email", "phone_1")
