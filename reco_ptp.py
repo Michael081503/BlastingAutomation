@@ -21,8 +21,11 @@ from automation import (
 )
 from autostat import _account_precision_risk, account_number_text
 from email_validation import validated_email
-from export_config import GEO_AGENTS
-from exports import ExportFile, _level, build_sheet_exports, export_filename, source_account_counts, validate_source_exports
+from export_config import GEO_AGENTS, NEW_ENDO_AGENT_CODES
+from exports import (
+    ExportFile, _level, _source_agent_code, build_sheet_exports, export_filename, source_account_counts,
+    validate_source_exports,
+)
 from folder_output import MANILA_TIMEZONE
 from inbound_reply import reply_day
 from phone_validation import first_valid_phone
@@ -34,15 +37,20 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 3
+PTP_OUTPUT_VERSION = 4
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
 UNASSIGNED_DESTINATION = "No designated output"
 AFTER_PTP_WEEK = "PTP Date after this week"
+UNMATCHED_CMS_TAG = "Workbook CMS tags without an agent name"
 PTP_DESTINATIONS = ("R3", "MINDANAO", "BEL", "Level 1", "Level 6", "Loans")
 AREA_DESTINATIONS = {"r3": "R3", "region3": "R3", "mindanao": "MINDANAO"}
 LEVEL_DESTINATIONS = {**{f"level{number}": "Level 1" for number in range(1, 6)}, "level6": "Level 6"}
+PTP_AGENT_NAMES = {
+    **{code.casefold(): name for name, code in (*GEO_AGENTS, *NEW_ENDO_AGENT_CODES.items()) if code},
+    "jjerguiza": "ERGUIZA, JOHN JOSHUA JIMENEZ",
+}
 
 
 @dataclass(frozen=True, order=True)
@@ -239,6 +247,8 @@ def _campaign_record(
     record.pop("cms_tagging", None)
     if source_tag:
         record["cms_tagging"] = source_tag
+        code = _source_agent_code(source_tag)
+        record["cms_agent_name"] = PTP_AGENT_NAMES.get(code.casefold()) if code else None
     else:
         for match in matches:
             tag = match.fields.get("cms_tagging")
@@ -306,7 +316,9 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
 
     first_identifier = min(columns[field] for field in IDENTIFIER_FIELDS if field in columns)
     totals_row = _extend_table(sheet, header_row, first_identifier + 1, column_count, output_columns)
-    counts = Counter(dict.fromkeys((*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK), 0))
+    counts = Counter(dict.fromkeys(
+        (*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK, UNMATCHED_CMS_TAG), 0,
+    ))
     week_end = ptp_week_end(today)
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {
         (date_group, destination): [] for date_group in ("", PTP_PAST_DUE, PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
@@ -345,6 +357,8 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
             else:
                 source_tag = _cell_text(saved_row, columns, "cms_tagging")
                 record = _campaign_record(matches, source_ids, source_product, source_tag)
+                if source_tag and not record["cms_agent_name"]:
+                    counts[UNMATCHED_CMS_TAG] += 1
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date

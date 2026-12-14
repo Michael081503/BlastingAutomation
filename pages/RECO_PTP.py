@@ -13,7 +13,7 @@ from branding import render_bank_branding
 from exports import SOURCE_CMS_TAGGING_VERSION, build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
 from reco_ptp import (
     AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, PTP_OUTPUT_VERSION, PTP_PAST_DUE,
-    UNASSIGNED_DESTINATION,
+    UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG,
     placement_database_sheets, prepare_ptp_outputs, ptp_agent_orders, ptp_week_end,
 )
 from upload_state import GEO_RECO_WORKBOOKS_KEY, upload_widget_key
@@ -133,14 +133,17 @@ def render_reco_ptp(inputs=None) -> None:
     deferred = sum(row[AFTER_PTP_WEEK] for row in result.summary)
     if deferred:
         st.info(f"Holding {deferred:,} matched rows with PTP dates after Sunday, {week_end:%d %b %Y}.")
+    unmatched_tags = sum(row[UNMATCHED_CMS_TAG] for row in result.summary)
+    if unmatched_tags:
+        st.warning(f"{unmatched_tags:,} matched rows have a workbook CMS tag with no agent name in the roster.")
     if result.files:
         st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
             f"{PTP_FOLLOW_UP} covers today through the cutoff. {PTP_PAST_DUE} covers dates before today."
         )
         st.caption(
-            "CHCode uses the workbook’s CMS Taggings first, then the database tag. Accounts without a tag use "
-            "the fixed GEO roster for Region 3 and Mindanao or the daily RECO cycle for other destinations."
+            "CHCode uses the workbook’s CMS Taggings first. Monthly shows the matching agent name. "
+            "Rows without a workbook tag use the database tag or the GEO and RECO agent rosters."
         )
         output_format = st.selectbox("Output files", ("CSV (.csv)", "Excel (.xlsx)"), key="reco_ptp_output_format")
         excel = output_format == "Excel (.xlsx)"

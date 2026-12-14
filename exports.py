@@ -389,7 +389,8 @@ def _build_channel_files(
     source_tagged = len(automatic_records) != len(records)
     assigned = iter(assign_agents_to_accounts(automatic_records, agents)) if agents is not None and automatic_records else None
     records = [
-        {**record, "Terms": _source_agent_code(record["cms_tagging"]), "Monthly": None} if "cms_tagging" in record
+        {**record, "Terms": _source_agent_code(record["cms_tagging"]), "Monthly": record.get("cms_agent_name")}
+        if "cms_tagging" in record
         else next(assigned) if assigned is not None else record
         for record in records
     ]

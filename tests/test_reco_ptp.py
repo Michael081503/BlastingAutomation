@@ -9,7 +9,7 @@ from openpyxl import Workbook, load_workbook
 
 from agent_cycle import AgentCycle
 from exports import build_csv_zip, build_excel_zip
-from reco_ptp import AFTER_PTP_WEEK, UNASSIGNED_DESTINATION, prepare_ptp_outputs
+from reco_ptp import AFTER_PTP_WEEK, UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG, prepare_ptp_outputs
 
 
 def workbook_bytes(*sheets):
@@ -151,8 +151,9 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             ("003", "C003", "Level 6", None, "reco3@example.com", "09171234567", "  EXISTING  "),
             ("004", "C004", "Level 6", None, "reco4@example.com", "09171234567", None),
             ("006", "C006", "Level 6", None, "reco6@example.com", "09171234567", "EXISTING"),
+            ("007", "C007", "Level 6", None, "reco7@example.com", "09171234567", "EXISTING"),
         ]))
-        source_tags = (None, " ", "#N/A", None, " Mamaril, Andrea ", "WORKBOOKCODE")
+        source_tags = (None, " ", "#N/A", None, " Mamaril, Andrea ", "WORKBOOKCODE", "JJERGUIZA")
         source = workbook_bytes(("NO PAY", ("account", "PTP Date", "CMS Taggings"), [
             (f"{number:03}", today, tag) for number, tag in enumerate(source_tags, 1)
         ]))
@@ -165,8 +166,10 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         expected = {
             "001": ("C001", "ROSVINOYA", ""), "002": ("C002", "APMAMARIL", "Andrea Mamaril"),
             "003": ("C003", "EXISTING", ""), "004": ("C004", "JBATALLER", "Jenayrine Bataller"),
-            "005": ("C005", "APMAMARIL", ""), "006": ("C006", "WORKBOOKCODE", ""),
+            "005": ("C005", "APMAMARIL", "MAMARIL, ANDREA PABLO"), "006": ("C006", "WORKBOOKCODE", ""),
+            "007": ("C007", "JJERGUIZA", "ERGUIZA, JOHN JOSHUA JIMENEZ"),
         }
+        self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 1)
         with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}
