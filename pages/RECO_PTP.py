@@ -138,6 +138,10 @@ def render_reco_ptp(inputs=None) -> None:
         st.warning(f"{unmatched_tags:,} matched rows have a workbook CMS tag with no agent name in the roster.")
     if result.files:
         st.caption(
+            "PL Recovery includes BEL and other loans. L1 covers card levels 1 through 5, "
+            "L6 covers card level 6, and AREA combines Region 3 and Mindanao."
+        )
+        st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "
             f"{PTP_FOLLOW_UP} covers today through the cutoff. {PTP_PAST_DUE} covers dates before today."
         )
