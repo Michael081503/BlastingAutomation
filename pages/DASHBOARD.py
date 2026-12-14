@@ -75,6 +75,8 @@ def read_blast_csv(data: bytes) -> Iterator[dict]:
 
 def placement_label(value, *, numeric_level: bool = False) -> str:
     """Recognize a placement in a source field, export name, or campaign class."""
+    if re.fullmatch(r"RECO PTP - .+ - (?:BP|FFUP) - PL Recovery(?: \(\d+\))?", str(value or ""), re.IGNORECASE):
+        return "PL Recovery"
     label = re.sub(r"[_-]+", " ", str(value if value is not None else "")).strip().casefold()
     regions = {
         placement for pattern, placement in ((r"\bmindanao\b", "Mindanao"), (r"\b(?:region|r)\s*3\b", "R3"))

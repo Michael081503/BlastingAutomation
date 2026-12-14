@@ -16,8 +16,8 @@ from openpyxl.worksheet.table import TableColumn
 from agent_availability import available_agents
 from agent_cycle import cycle_agents, load_cycle
 from automation import (
-    DEFAULT_TEMPLATE_HEADERS, PTP_DATE_HEADER, AutomationError, _csv_header, _identifier, _is_blank, _load,
-    create_default_csv_template, normalize_header, normalize_product, source_column_positions,
+    PTP_DATE_HEADER, AutomationError, _identifier, _is_blank, _load, create_default_csv_template,
+    normalize_header, normalize_product, source_column_positions,
 )
 from autostat import _account_precision_risk, account_number_text
 from email_validation import validated_email
@@ -37,7 +37,7 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 7
+PTP_OUTPUT_VERSION = 8
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -361,6 +361,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date
+                    record["product"] = promise_date  # The export template maps this field to Promo.
                     date_group = PTP_PAST_DUE if promise_date < today else PTP_FOLLOW_UP
                 groups[date_group, destination].append(record)
         placements = sorted({match.placement for match in matches})
@@ -408,12 +409,10 @@ def prepare_ptp_outputs(
     try:
         saved_values = _load(source, data_only=True)
         files, summary, used_names = [], [], set()
-        standard_template = create_default_csv_template()
-        promise_template = _csv_header((*DEFAULT_TEMPLATE_HEADERS, PTP_DATE_HEADER))
+        template = create_default_csv_template()
         try:
             for index, name in enumerate(selected_sheets, 1):
                 include_ptp_date = normalize_header(name) != "paid"
-                template = promise_template if include_ptp_date else standard_template
                 counts, groups = _write_sheet(
                     workbook[name], saved_values[name], by_account, by_card, today, include_ptp_date=include_ptp_date,
                 )
