@@ -104,8 +104,8 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         result = prepare_ptp_outputs(source, ("NO PAY", "PAID"), geo, reco, today=today)
         destinations = {
             "NO PAY - FFUP - PL Recovery": (["003", "013"], today), "NO PAY - FFUP - L1": (["004", "005"], today),
-            "NO PAY - BP - AREA": (["001"], past), "NO PAY - BP - PL Recovery": (["007", "008"], past),
-            "NO PAY - FFUP - AREA": (["002", "012"], future),
+            "NO PAY - BP - R3": (["001"], past), "NO PAY - BP - PL Recovery": (["007", "008"], past),
+            "NO PAY - FFUP - MINDANAO": (["002"], future), "NO PAY - FFUP - R3": (["012"], future),
             "NO PAY - FFUP - L6": (["006"], future), "PAID - L1": (["004"], None),
         }
         expected = {
@@ -178,7 +178,7 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}
-                for destination in ("AREA", "L6"):
+                for destination in ("R3", "L6"):
                     filename = f"RECO PTP - NO PAY - FFUP - {destination}_{channel}"
                     csv_rows = csv.DictReader(StringIO(csv_zip.read(f"{filename}.csv").decode("utf-8-sig")))
                     for row in csv_rows:

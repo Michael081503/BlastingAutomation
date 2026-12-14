@@ -139,7 +139,7 @@ def render_reco_ptp(inputs=None) -> None:
     if result.files:
         st.caption(
             "PL Recovery includes BEL and other loans. L1 covers card levels 1 through 5, "
-            "L6 covers card level 6, and AREA combines Region 3 and Mindanao."
+            "L6 covers card level 6. Area exports are split into R3 and Mindanao."
         )
         st.caption(
             f"The Manila cutoff is Sunday, {week_end:%d %b %Y}. "

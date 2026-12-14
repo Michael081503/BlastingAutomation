@@ -37,15 +37,15 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 5
+PTP_OUTPUT_VERSION = 6
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
 UNASSIGNED_DESTINATION = "No designated output"
 AFTER_PTP_WEEK = "PTP Date after this week"
 UNMATCHED_CMS_TAG = "Workbook CMS tags without an agent name"
-PTP_DESTINATIONS = ("PL Recovery", "L1", "L6", "AREA")
-SUPPORTED_AREAS = {"r3", "region3", "mindanao"}
+PTP_DESTINATIONS = ("PL Recovery", "L1", "L6", "R3", "MINDANAO")
+AREA_DESTINATIONS = {"r3": "R3", "region3": "R3", "mindanao": "MINDANAO"}
 LEVEL_DESTINATIONS = {**{f"level{number}": "L1" for number in range(1, 6)}, "level6": "L6"}
 PTP_AGENT_NAMES = {
     **{code.casefold(): name for name, code in (*GEO_AGENTS, *NEW_ENDO_AGENT_CODES.items()) if code},
@@ -225,7 +225,7 @@ def _lookup(account: str, card: str, by_account, by_card) -> tuple[list[Database
 def _output_destination(placement: Placement, product: Any) -> str | None:
     area = normalize_header(placement.area)
     if area:
-        return "AREA" if area in SUPPORTED_AREAS else None
+        return AREA_DESTINATIONS.get(area)
     product_key = normalize_header(normalize_product(product))
     if product_key and product_key != "cards":
         return "PL Recovery"
@@ -430,7 +430,7 @@ def prepare_ptp_outputs(
                     campaign = build_sheet_exports(
                         template, records, "", 1, base_name=base_name, label=output_name,
                         template_extension=".csv", encoding="utf-8-sig",
-                        agents=agent_orders["GEO" if destination == "AREA" else "RECO"],
+                        agents=agent_orders["GEO" if destination in AREA_DESTINATIONS.values() else "RECO"],
                     )
                     validate_source_exports(campaign.files, source_account_counts(records), source_sheet=name)
                     channel_counts.update({file.channel: file.count for file in campaign.files})

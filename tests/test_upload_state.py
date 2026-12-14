@@ -291,12 +291,12 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertTrue(all(file.headers[-1] == "PTPDate" and file.records[0]["PTPDate"] == date(2026, 12, 3)
                                 for file in upcoming.files))
             self.assertTrue(all(file.records[0]["Terms"] for file in upcoming.files))
-            self.assertTrue(any("AREA combines Region 3 and Mindanao." in message.value for message in app.caption))
+            self.assertTrue(any("Area exports are split into R3 and Mindanao." in message.value for message in app.caption))
             self.assertTrue(any("CMS Taggings first" in message.value for message in app.caption))
             self.assertTrue(any("FFUP covers today through the cutoff. BP covers dates before today."
                                 in message.value for message in app.caption))
             self.assertEqual([file.filename for file in upcoming.files], [
-                "RECO PTP - PTP - FFUP - AREA_Email.csv", "RECO PTP - PTP - FFUP - AREA_Viber.csv",
+                "RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv",
             ])
 
             manila_today.return_value = date(2026, 12, 3)
@@ -305,7 +305,7 @@ class ClearUploadPageTests(unittest.TestCase):
             self.assertEqual((current.summary[0]["Matched"], current.summary[0]["BP matched"],
                               current.summary[0]["FFUP matched"]), (1, 0, 1))
             self.assertEqual([file.filename for file in current.files],
-                             ["RECO PTP - PTP - FFUP - AREA_Email.csv", "RECO PTP - PTP - FFUP - AREA_Viber.csv"])
+                             ["RECO PTP - PTP - FFUP - R3_Email.csv", "RECO PTP - PTP - FFUP - R3_Viber.csv"])
             self.assertEqual({call.kwargs["key"] for call in uploader.call_args_list},
                              {"source_upload", "template_upload", "reco_ptp_upload"})
 
@@ -314,7 +314,7 @@ class ClearUploadPageTests(unittest.TestCase):
             current = app.session_state["reco_ptp_result"][1]
             self.assertEqual((current.summary[0]["BP matched"], current.summary[0]["FFUP matched"]), (1, 0))
             self.assertEqual([file.filename for file in current.files],
-                             ["RECO PTP - PTP - BP - AREA_Email.csv", "RECO PTP - PTP - BP - AREA_Viber.csv"])
+                             ["RECO PTP - PTP - BP - R3_Email.csv", "RECO PTP - PTP - BP - R3_Viber.csv"])
 
             app.switch_page("app.py").run(timeout=20)
             self.assertEqual(app.selectbox(key="geo_reco_source_workbook").options, [geo.name, reco.name])
