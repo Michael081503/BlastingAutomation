@@ -33,7 +33,7 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 38
+INBOUND_REPLY_PAGE_VERSION = 39
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
 VIBER_MATCHING_PAGE_VERSION = 5
 EMAIL_MATCHING_PAGE_VERSION = 1
@@ -749,7 +749,8 @@ def render_inbound_reply() -> None:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 key="inbound_reply_summary_download", on_click="ignore", type="primary",
             )
-            st.caption("Includes Summary and unreplied sheets for SMS, Viber and Email. Click a highlighted cell to read the full text.")
+            st.caption("Includes Summary, the three unreplied sheets, and Agent Replied. "
+                       "Click a highlighted cell to read the full text.")
         if unmatched_sources:
             st.download_button(
                 "Download unmatched accounts (.xlsx)",

@@ -95,6 +95,9 @@ class SmsOutputTests(unittest.TestCase):
                             if call.kwargs.get("key") == "inbound_reply_summary_download")
                 book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
                 try:
+                    self.assertEqual(list(book["Agent Replied"].values)[1:], [
+                        ("SMS", "SBC Level 1", "0003", "Three", "09191234567", None),
+                    ])
                     sheet = book["Summary"]
                     return [(row[0], row[9], row[14]) for row in sheet.iter_rows(
                         min_row=4, max_row=sheet.max_row - 1, values_only=True)]

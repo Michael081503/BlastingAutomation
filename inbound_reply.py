@@ -608,16 +608,26 @@ def build_people_csv(report: ViberReplyReport) -> bytes:
 
 def unreplied_records(report: ViberReplyReport) -> tuple[ReplyRecord, ...]:
     """Return the first source row per unreplied phone and campaign."""
+    return _account_reply_records(report, replied=False)
+
+
+def replied_records(report: ViberReplyReport) -> tuple[ReplyRecord, ...]:
+    """Return one client record per matched agent reply account and campaign."""
+    return _account_reply_records(report, replied=True)
+
+
+def _account_reply_records(report: ViberReplyReport, *, replied: bool) -> tuple[ReplyRecord, ...]:
     if report.client_touches is not None:
         return tuple(row for (row, _), person in zip(report.client_touches, report.people)
-                     if not person.is_replied(report.agent_replied_source, normalized_campaign(row.campaign)))
+                     if person.is_replied(report.agent_replied_source, normalized_campaign(row.campaign)) == replied)
     if report.match_mode != "phone":
-        raise InboundReplyError("The unreplied report requires phone-number matching.")
-    pending = {
+        label = "replied" if replied else "unreplied"
+        raise InboundReplyError(f"The {label} report requires phone-number matching.")
+    matching_keys = {
         (campaign_key, phone)
         for person in report.people
         for campaign_key in person.campaigns
-        if not person.is_replied(report.agent_replied_source, campaign_key)
+        if person.is_replied(report.agent_replied_source, campaign_key) == replied
         for phone in person.phones
     }
     source = report.message_logs if report.agent_replied_source == "campaign_replies" else report.campaign_replies
@@ -625,7 +635,7 @@ def unreplied_records(report: ViberReplyReport) -> tuple[ReplyRecord, ...]:
     for row in source.records:
         campaign_key = normalized_campaign(row.campaign)
         key = (campaign_key, normalized_phone(row.phone))
-        if key in pending:
+        if key in matching_keys:
             selected.setdefault(key, row)
     return tuple(row for key, row in sorted(selected.items()))
 

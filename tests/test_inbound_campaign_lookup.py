@@ -89,7 +89,7 @@ class CampaignLookupTests(unittest.TestCase):
         output = build_summary_workbook("", date(2026, 11, 19), "", phone, email, sms_report=phone)
         book = load_workbook(BytesIO(output))
         try:
-            self.assertEqual(book.sheetnames, ["Summary", "SMS Unreplied", "Viber Unreplied", "Email Unreplied"])
+            self.assertEqual(book.sheetnames, ["Summary", "SMS Unreplied", "Viber Unreplied", "Email Unreplied", "Agent Replied"])
             self.assertEqual([book["Summary"].cell(row, 1).value for row in (4, 5)], ["SBC Level 1", "SBC Level 6"])
             self.assertEqual([book["Summary"].cell(4, col).value for col in (9, 10, 11, 13, 15, 17)], [1, 1, 1, 1, 1, 1])
             for name in ("SMS Unreplied", "Viber Unreplied", "Email Unreplied"):

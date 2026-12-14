@@ -20,7 +20,7 @@ from test_inbound_email import DC_HEADERS, HISTORY_HEADERS, csv_bytes
 
 
 ROOT = Path(__file__).resolve().parents[1]
-OUTPUT_SHEETS = ["Summary", "SMS Unreplied", "Viber Unreplied", "Email Unreplied"]
+OUTPUT_SHEETS = ["Summary", "SMS Unreplied", "Viber Unreplied", "Email Unreplied", "Agent Replied"]
 
 
 def detail_rows(sheet):
@@ -104,7 +104,7 @@ class OverallBlastCoverageTests(unittest.TestCase):
         cells = [cell.split('</td>')[0] for cell in footer.split('<td>')[1:]]
         self.assertEqual(cells[:8], [OVERALL_BLAST_LABEL, "1,000", "140", "14.00%", "200", "20.00%", "500", "50.00%"])
 
-    def test_excel_footer_recalculates_from_campaign_cells_and_keeps_four_output_sheets(self):
+    def test_excel_footer_recalculates_from_campaign_cells_and_keeps_all_output_sheets(self):
         from openpyxl import load_workbook
 
         book = load_workbook(BytesIO(build_summary_workbook("", self.report_date, "", campaign_totals=self.totals(),
@@ -356,7 +356,7 @@ class GroupedSummaryTests(unittest.TestCase):
             self.assertEqual(book["SMS Unreplied"]["B1"].value, "Not uploaded")
             self.assertIsNone(book["SMS Unreplied"]["B2"].value)
             self.assertEqual(detail_rows(book["SMS Unreplied"]), [])
-            for title in OUTPUT_SHEETS[1:]:
+            for title in OUTPUT_SHEETS[1:-1]:
                 tab = book[title]
                 self.assertEqual(tab.sheet_view.zoomScale, 70)
                 self.assertEqual(tab.freeze_panes, "A4")
@@ -479,6 +479,52 @@ class GroupedSummaryTests(unittest.TestCase):
                 finally:
                     book.close()
 
+    def test_agent_replied_sheet_lists_unique_confirmed_clients_by_campaign_and_channel(self):
+        from openpyxl import load_workbook
+
+        headers = ("Account No.", "Client Name", "Phone", "Campaign", "Timestamp")
+        customers = read_reply_source("customer.csv", csv_bytes(headers, [
+            ("0001", "One", "09171234567", "A", "2026-11-18"),
+            ("0001", "One", "+63 917 123 4567", "A", "2026-11-18"),
+            ("0001", "One", "09171234567", "B", "2026-11-18"),
+            ("0002", "Pending", "09181234567", "A", "2026-11-18"),
+        ]))
+        agents = read_reply_source("agent.csv", csv_bytes(headers, [
+            ("0001", "One", "09171234567", "A", "2026-11-18"),
+            ("0001", "One", "+63 917 123 4567", "A", "2026-11-18"),
+            ("0001", "One", "09171234567", "B", "2026-11-19"),
+            ("0003", "Agent only", "09191234567", "A", "2026-11-18"),
+        ]))
+        sms = match_viber_sources(customers, agents, agent_replied_source="campaign_replies",
+                                  match_mode="phone", allow_later_replies=False)
+        viber = match_viber_sources(customers, agents, agent_replied_source="campaign_replies", match_mode="phone")
+        dc = read_email_source("dc.csv", csv_bytes(("Sender Email", "Campaign"), [
+            ("mail@example.com", "A"), (" MAIL@example.com ", "A"),
+            ("pending@example.com", "A"), ("mail@example.com", "B"),
+        ]), kind="dc")
+        history = read_email_source("history.csv", csv_bytes(HISTORY_HEADERS, [
+            ("sent1", "mail@example.com", None, "Agent reply", "2026-11-18", "Agent"),
+            ("sent2", "MAIL@example.com", None, "Another reply", "2026-11-18", "Agent"),
+        ]), kind="history")
+        email = match_email_sources(dc, history)
+
+        book = load_workbook(BytesIO(build_summary_workbook("", date(2026, 11, 18), "", viber, email, sms_report=sms)))
+        try:
+            sheet = book["Agent Replied"]
+            headers, *rows = sheet.values
+            self.assertEqual(headers, ("Channel", "Campaign", "Account No.", "Client Name", "Phone", "Email"))
+            self.assertEqual(rows, [
+                ("EMAIL", "A", None, None, None, "mail@example.com"),
+                ("SMS", "A", "0001", "One", "09171234567", None),
+                ("VIBER", "A", "0001", "One", "09171234567", None),
+                ("EMAIL", "B", None, None, None, "mail@example.com"),
+                ("VIBER", "B", "0001", "One", "09171234567", None),
+            ])
+            self.assertEqual(sheet["C3"].number_format, "@")
+            self.assertEqual(sheet.auto_filter.ref, "A1:F6")
+        finally:
+            book.close()
+
     def test_manual_only_report_keeps_missing_channels_blank(self):
         from openpyxl import load_workbook
 
@@ -490,7 +536,8 @@ class GroupedSummaryTests(unittest.TestCase):
             self.assertEqual(book["Summary"]["C4"].value, 10)
             self.assertEqual(book["Summary"]["D4"].data_type, "f")
             self.assertIsNone(book["Summary"]["I4"].value)
-            for name in OUTPUT_SHEETS[1:]:
+            self.assertEqual(book["Agent Replied"].max_row, 1)
+            for name in OUTPUT_SHEETS[1:-1]:
                 self.assertEqual(book[name].max_row, 3)
                 self.assertEqual(book[name]["B1"].value, "Not uploaded")
                 self.assertIsNone(book[name]["B2"].value)

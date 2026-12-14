@@ -16,17 +16,18 @@ from inbound_reply import (
     INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, R3_CAMPAIGN, SBLEGAL_CAMPAIGN,
     InboundReplyError, ReplySource, append_report_detail_rows, fit_report_text,
     inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_bucket_campaign,
-    sbc_level_campaign, unreplied_records,
+    replied_records, sbc_level_campaign, unreplied_records,
 )
 
 
-INBOUND_SUMMARY_VERSION = 16
+INBOUND_SUMMARY_VERSION = 17
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
 OVERALL_BLAST_COVERAGE_VERSION = 2
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
 CUSTOMER_EMAIL_REPLY_LABELS_VERSION = 1
 ALL_CHANNEL_REPLY_LABELS_VERSION = 1
 CHANNEL_UNREPLIED_SHEETS_VERSION = 1
+AGENT_REPLIED_SHEET_VERSION = 1
 SOURCE_CAMPAIGN_LABELS_VERSION = 1
 PERCENT_COLUMNS = frozenset({3, 5, 7, 13, 15, 17})
 UNREPLIED_SHEET_ZOOM = 70
@@ -264,6 +265,19 @@ def _channel_details(channel: str, report):
     return headers, rows
 
 
+def _agent_replied_rows(sms_report, viber_report, email_report) -> list[tuple]:
+    """Keep the same account and campaign identity used for matching each channel."""
+    rows = []
+    if email_report is not None:
+        rows.extend(("EMAIL", record.campaign, None, None, None, record.email)
+                    for record in email_report.accounts if email_report.is_replied(record))
+    for channel, report in (("SMS", sms_report), ("VIBER", viber_report)):
+        if report is not None:
+            rows.extend((channel, record.campaign, record.account, record.name, normalized_phone(record.phone), None)
+                        for record in replied_records(report))
+    return sorted(rows, key=lambda row: (normalized_campaign(row[1]), row[0], row[2] or row[4] or row[5]))
+
+
 def build_client_accounts_workbook(report) -> bytes:
     """Export the full unique Client list and its agent touch status."""
     from openpyxl import Workbook
@@ -497,6 +511,13 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
         details["A1"].font = details["A2"].font = Font(bold=True)
         details.sheet_view.zoomScale = UNREPLIED_SHEET_ZOOM
         details.row_dimensions[3].height = UNREPLIED_HEADER_ROW_HEIGHT
+    replied = workbook.create_sheet("Agent Replied")
+    reply_headers = ("Channel", "Campaign", "Account No.", "Client Name", "Phone", "Email")
+    replied.append(reply_headers)
+    detail_text[replied.title] = append_report_detail_rows(
+        replied, _agent_replied_rows(sms_report, viber_report, email_report),
+    )
+    _format_detail_sheet(replied, reply_headers, header_row=1)
     fit_report_text(workbook, detail_text, account_row_height=UNREPLIED_ACCOUNT_ROW_HEIGHT)
     output = BytesIO()
     workbook.save(output)
