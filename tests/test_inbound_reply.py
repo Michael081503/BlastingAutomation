@@ -35,6 +35,30 @@ def make_report(logs, pending):
 
 
 class ViberMatchingTests(unittest.TestCase):
+    def test_viber_reply_timestamp_matches_after_inbound_message(self):
+        from test_inbound_email import csv_bytes
+
+        headers = ("Phone", "Campaign", "Timestamp")
+        customers = read_reply_source("customers.csv", csv_bytes(headers, [
+            ("09171234567", "B2", "14/12/2026, 12:01pm"),
+            ("09181234567", "B2", "14/12/2026, 12:01pm"),
+            ("09191234567", "B2", "14/12/2026, 11:59pm"),
+            ("09201234567", "B2", "14/12/2026, 11:59pm"),
+        ]))
+        agents = read_reply_source("agents.csv", csv_bytes(headers, [
+            ("09171234567", "B2", "2026-12-14T04:00:59Z"),
+            ("09181234567", "B2", "2026-12-14T04:01:00Z"),
+            ("09191234567", "B2", "15/12/2026, 12:00am"),
+            ("09201234567", "B4", "15/12/2026, 12:00am"),
+        ]))
+        for allow_later_replies, replied_phones in ((True, {"09181234567", "09191234567"}),
+                                                   (False, {"09181234567"})):
+            with self.subTest(allow_later_replies=allow_later_replies):
+                report = match_viber_sources(customers, agents, agent_replied_source="campaign_replies",
+                                             match_mode="phone", allow_later_replies=allow_later_replies)
+                self.assertEqual({row["Phones"] for row in people_rows(report) if row["Agent replied"] == "YES"},
+                                 replied_phones)
+
     def test_phone_matching_keeps_identical_names_with_different_numbers_separate(self):
         logs = read_reply_source("message-logs.csv", source_csv([
             ("Ana Cruz", "09171234567", "B2"), ("Ana Cruz", "09181234567", "B2"),

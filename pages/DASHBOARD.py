@@ -1,4 +1,4 @@
-"""Show Email and Viber account counts for GEO and RECO files."""
+"""Show blast account counts and prepare the Email and Viber bounce summary."""
 
 from __future__ import annotations
 
@@ -18,6 +18,7 @@ from automation import (
     default_source_sheet, inspect_workbook, normalize_header, read_source, source_column_positions,
 )
 from autostat import _contact_kind
+from bounce_summary import BOUNCE_SUMMARY_VERSION, BounceSummaryError, build_bounce_summary
 from email_validation import validated_email
 from export_config import CHANNEL_SUFFIXES, NEW_ENDO_OUTPUT_FILENAMES
 from exports import GEO_LOAN_PRODUCTS
@@ -191,11 +192,44 @@ def render_contact_charts(counts: list[dict]) -> None:
     panels[1].altair_chart(bars, width="stretch")
 
 
+def render_bounce_summary() -> None:
+    st.subheader("Bounce summary")
+    uploads = st.file_uploader(
+        "Email or Viber blast and bounce logs", type=["csv", "xlsx"], accept_multiple_files=True,
+        key=upload_widget_key("dashboard_bounce_upload"),
+        help="Include send or delivery logs to see confirmed Sent counts alongside bounces.",
+    )
+    cache_key = "dashboard_bounce_summary"
+    if not uploads:
+        st.session_state.pop(cache_key, None)
+        return
+    sources = [(upload.name, upload.getvalue()) for upload in uploads]
+    signature = (BOUNCE_SUMMARY_VERSION, tuple((name, sha256(data).hexdigest()) for name, data in sources))
+    cached = st.session_state.get(cache_key, {})
+    if cached.get("signature") != signature:
+        cached = {"signature": signature}
+        try:
+            with st.spinner("Preparing bounce summary…"):
+                cached["workbook"] = build_bounce_summary(sources)
+        except BounceSummaryError as error:
+            cached["error"] = str(error)
+        st.session_state[cache_key] = cached
+    if "error" in cached:
+        st.error(cached["error"])
+        return
+    st.download_button(
+        "Download bounce summary (.xlsx)", data=cached["workbook"], file_name="Bounce Summary.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        key="dashboard_bounce_summary_download", on_click="ignore",
+    )
+
+
 def render_blast_dashboard() -> None:
     workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
     csv_uploads = st.file_uploader(
         "Blast CSV files", type=["csv"], accept_multiple_files=True, key=upload_widget_key("dashboard_source_csv_upload"),
     )
+    render_bounce_summary()
     csv_sources = [(upload.name, upload.getvalue()) for upload in csv_uploads or ()]
     sources = [*workbooks, *csv_sources]
     if not sources:

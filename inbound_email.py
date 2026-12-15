@@ -5,7 +5,7 @@ from __future__ import annotations
 import csv
 from collections import defaultdict
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO, StringIO
 from itertools import chain, islice
 from pathlib import Path
@@ -16,12 +16,13 @@ from zlib import error as ZlibError
 from email_validation import validated_email
 from inbound_reply import (
     CAMPAIGN_HEADER_ALIASES, SBLEGAL_CAMPAIGN, CampaignReplyCounts, InboundReplyError, build_reply_workbook, combine_reply_rows,
-    excluded_inbound_campaign, inbound_campaign_label, inbound_csv_delimiter, normalized_campaign, reply_date_column,
-    reply_day,
+    excluded_inbound_campaign, inbound_campaign_label, inbound_csv_delimiter, matches_reply_time, normalized_campaign,
+    reply_date_column, reply_day, reply_timestamp, reply_xlsx_rows,
 )
 
 
-EMAIL_REPLY_VERSION = 16
+EMAIL_REPLY_VERSION = 17
+EMAIL_REPLY_WINDOW_DAYS = 2
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 
 
@@ -41,8 +42,12 @@ class EmailRecord:
     sent: bool
     agent: str
     source_values: tuple[object, ...]
-    reply_day: date | None = None
+    reply_time: date | datetime | None = None
     undated_source: bool = False
+
+    @property
+    def reply_day(self) -> date | None:
+        return self.reply_time.date() if isinstance(self.reply_time, datetime) else self.reply_time
 
 
 @dataclass(frozen=True)
@@ -193,7 +198,7 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         records.append(EmailRecord(
             email, campaign,
             bool(str(values.get("sent") or "").strip()), str(values.get("agent") or "").strip(), source_values,
-            reply_day(values.get("reply_date")), undated_source=not has_reply_dates,
+            reply_timestamp(values.get("reply_date")), undated_source=not has_reply_dates,
         ))
     return EmailSource(filename, headers, tuple(records), excluded, sheet, has_reply_dates=has_reply_dates,
                        sbf_rows_excluded=sbf_rows_excluded, corrected_dc_columns=positions["email"] != original_email)
@@ -247,7 +252,7 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
         if len(candidates) != 1:
             raise InboundReplyError(f"{filename}: expected one matching data worksheet for this Email upload.")
         sheet = candidates[0]
-        return _read_rows(sheet.iter_rows(values_only=True), filename, kind, sheet.title,
+        return _read_rows(reply_xlsx_rows(sheet), filename, kind, sheet.title,
                           require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)
     except InboundReplyError:
         raise
@@ -293,25 +298,34 @@ def match_email_sources(dc: EmailSource, history: EmailSource | None) -> EmailRe
     """DC contains incoming customer emails; sent history entries identify agent responses."""
     history_rows = history.records if history is not None else ()
     history_emails = {row.email for row in history_rows} if history is not None else None
-    same_day = history is not None and dc.has_reply_dates and history.has_reply_dates
-    sent = {row.email for row in history_rows if row.sent}
-    sent_days, undated_sent = set(), set()
-    if same_day:
-        sent_days = {(row.email, row.reply_day) for row in history_rows if row.sent and row.reply_day is not None}
-        undated_sent = {row.email for row in history_rows if row.sent and row.undated_source}
+    match_dates = history is not None and dc.has_reply_dates and history.has_reply_dates
+    sent = defaultdict(set)
+    for row in history_rows:
+        if row.sent:
+            times = sent[row.email]
+            if row.undated_source or not match_dates:
+                times.add(None)
+            elif row.reply_time is not None:
+                times.add(row.reply_time)
     accounts = {}
     labels = {}
     addresses = defaultdict(set)
     replied = defaultdict(set)
+    customer_times = defaultdict(set)
     for row in dc.records:
         key = normalized_campaign(row.campaign)
         labels.setdefault(key, row.campaign)
         accounts.setdefault((key, row.email), row)
         addresses[key].add(row.email)
-        replied_to_row = (row.email in undated_sent or (row.email, row.reply_day) in sent_days
-                          if same_day and not row.undated_source else row.email in sent)
-        if replied_to_row:
+        if row.email not in sent:
+            continue
+        if row.undated_source or None in sent[row.email]:
             replied[key].add(row.email)
+        elif row.reply_time is not None:
+            customer_times[key, row.email].add(row.reply_time)
+    for (key, email), times in customer_times.items():
+        if matches_reply_time(times, sent[email], window_days=EMAIL_REPLY_WINDOW_DAYS):
+            replied[key].add(email)
     campaigns = tuple(_reply_counts(label, addresses[key], replied[key], history_emails)
                       for key, label in sorted(labels.items(), key=lambda item: item[1].casefold()))
     replied_accounts = frozenset((campaign, email) for campaign, emails in replied.items() for email in emails)

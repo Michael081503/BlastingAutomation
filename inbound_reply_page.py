@@ -15,10 +15,11 @@ from inbound_reply import (
     INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
     build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
-    match_client_touches, match_viber_sources, normalized_name, normalized_phone, people_rows, read_reply_source,
+    match_client_touches, match_viber_sources, matches_reply_time, normalized_name, normalized_phone, people_rows,
+    read_reply_source,
 )
 from inbound_email import (
-    EMAIL_REPLY_VERSION, EmailReplyReport, EmailSource, build_email_unreplied_workbook,
+    EMAIL_REPLY_VERSION, EMAIL_REPLY_WINDOW_DAYS, EmailReplyReport, EmailSource, build_email_unreplied_workbook,
     match_email_sources, merge_email_sources, read_email_source,
 )
 from inbound_campaign_lookup import (
@@ -500,9 +501,10 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
     if totals.agent_replied == 0 and report.dc.has_reply_dates and report.history.has_reply_dates:
         customer_days = {row.reply_day for row in report.dc.records if row.reply_day is not None}
         sent_days = {row.reply_day for row in report.history.records if row.sent and row.reply_day is not None}
-        if customer_days and sent_days and customer_days.isdisjoint(sent_days):
-            st.info("The customer emails and sent agent replies have no dates in common. "
-                    "Same-day matching found zero agent replies.")
+        if customer_days and sent_days and not matches_reply_time(customer_days, sent_days,
+                                                                 window_days=EMAIL_REPLY_WINDOW_DAYS):
+            st.info(f"The uploaded history contains no sent replies dated within {EMAIL_REPLY_WINDOW_DAYS} Manila "
+                    "calendar days after the customer emails.")
     st.subheader("Email unreplied accounts by campaign")
     rows = "".join(f"<tr><td>{escape(campaign.campaign)}</td><td>{campaign.awaiting_reply:,}</td></tr>"
                    for campaign in report.campaigns)
@@ -530,7 +532,8 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
         st.caption(
             "Addresses are matched without case or surrounding whitespace. Received-only messages, agent names, "
             "assignment fields, AI suggestions and DC workflow labels do not mark an account as replied. "
-            "Sent replies match the included DC campaigns containing that address on the same day."
+            "Sent replies match that address at or after a customer message on the same Manila calendar day "
+            f"or within the next {EMAIL_REPLY_WINDOW_DAYS} calendar days."
         )
         excluded = report.dc.excluded_rows + report.history.excluded_rows
         if excluded:
@@ -587,8 +590,8 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
             "Viber exports use Message Type to identify Agent Reply and Inbound Reply rows. "
             "Matching uses phone numbers, normalizing spaces, punctuation and Philippine +63/0 formats. "
             "Names are shown for reference. Rows without a usable phone number are excluded and counted. "
-            f"An agent reply on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} days counts "
-            "for the same phone number and campaign. "
+            "An agent reply counts for the same phone number and campaign at or after a customer message "
+            f"on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} calendar days. "
             "Numbers found only in the customer replies await an agent reply. "
             "Numbers found only in the agent replies are outside the customer-reply population."
         )

@@ -31,7 +31,7 @@ INBOUND_TOTALS_UPLOAD_KEY = "inbound_reply_totals_upload"
 GEO_RECO_WORKBOOKS_KEY = "geo_reco_workbooks"
 GEO_RECO_SHEET_LAYOUTS_KEY = "geo_reco_sheet_layouts"
 UPLOAD_KEYS = (
-    "source_upload", "template_upload", "geo_b2_autostat_uploads",
+    "source_upload", "template_upload", "geo_b2_autostat_uploads", "dashboard_bounce_upload",
     "reco_ptp_upload", "reco_ptp_geo_upload", "reco_ptp_reco_upload",
     "autostat_uploads", "autostat_b2_uploads", "b2_database_upload", "b2_grid_upload",
     "b4_database_upload", "b4_grid_upload",
@@ -44,7 +44,7 @@ UPLOAD_KEYS = (
 )
 FILE_STATE_KEYS = {
     "result", "source_info", "template_info", "source_previews", "sheet_output_modes",
-    GEO_RECO_WORKBOOKS_KEY, GEO_RECO_SHEET_LAYOUTS_KEY, "blast_dashboard_counts",
+    GEO_RECO_WORKBOOKS_KEY, GEO_RECO_SHEET_LAYOUTS_KEY, "blast_dashboard_counts", "dashboard_bounce_summary",
     "reco_ptp_result", "reco_ptp_database_catalog",
     "geo_autostat_result", "geo_b2_autostat_result", "geo_b2_autostat_source_info",
     "autostat_result", "autostat_source_info", "autostat_b2_result", "autostat_b2_source_info",

@@ -8,14 +8,14 @@ import unicodedata
 from collections import Counter, defaultdict
 from copy import copy
 from dataclasses import dataclass, field, replace
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from io import BytesIO, StringIO
 from pathlib import Path
 from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 16
+VIBER_REPLY_VERSION = 17
 VIBER_REPLY_WINDOW_DAYS = 2
 SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
@@ -123,30 +123,67 @@ def normalized_phone(value: str) -> str:
     return digits if 7 <= len(digits) <= 15 else ""
 
 
-def reply_day(value: object, *, day_first: bool = False) -> date | None:
-    """Read the Manila calendar day of a message from an export."""
+def reply_timestamp(value: object, *, day_first: bool = False) -> date | datetime | None:
+    """Read a local Manila timestamp, keeping date-only values at day precision."""
     if isinstance(value, datetime):
-        return value.astimezone(MANILA_TIMEZONE).date() if value.tzinfo is not None else value.date()
+        return value.astimezone(MANILA_TIMEZONE).replace(tzinfo=None) if value.tzinfo is not None else value
     if isinstance(value, date):
         return value
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
     try:
-        return reply_day(datetime.fromisoformat(text))
+        return date.fromisoformat(text)
     except ValueError:
         pass
-    # Viber adds a comma before the time in its day-first timestamp.
-    text = re.split(r"[\s,T]", text, maxsplit=1)[0]
+    try:
+        return reply_timestamp(datetime.fromisoformat(text))
+    except ValueError:
+        pass
+    # Viber exports use strings such as 14/12/2026, 8:02am.
+    day_text, *time_parts = re.split(r"[\s,T]+", text, maxsplit=1)
     orders = ("%d{sep}%m{sep}%Y", "%m{sep}%d{sep}%Y")
     for separator in ("/", "-"):
-        if separator in text:
+        if separator in day_text:
             for pattern in ("%Y{sep}%m{sep}%d", *(orders if day_first else reversed(orders))):
                 try:
-                    return datetime.strptime(text, pattern.format(sep=separator)).date()
+                    day = datetime.strptime(day_text, pattern.format(sep=separator)).date()
                 except ValueError:
                     continue
+                if not time_parts:
+                    return day
+                clock = time_parts[0].strip()
+                hour, colon, remainder = clock.partition(":")
+                try:
+                    return reply_timestamp(datetime.combine(day, time.fromisoformat(hour.zfill(2) + colon + remainder)))
+                except ValueError:
+                    pass
+                for clock_format in ("%I:%M%p", "%I:%M:%S%p"):
+                    try:
+                        return datetime.combine(day, datetime.strptime(clock.replace(" ", ""), clock_format).time())
+                    except ValueError:
+                        continue
+                return day
     return None
+
+
+def reply_day(value: object, *, day_first: bool = False) -> date | None:
+    timestamp = reply_timestamp(value, day_first=day_first)
+    return timestamp.date() if isinstance(timestamp, datetime) else timestamp
+
+
+def reply_xlsx_rows(sheet):
+    """Keep Excel date-only cells distinct from timestamps at midnight."""
+    from openpyxl.styles.numbers import is_datetime
+
+    for row in sheet.iter_rows(values_only=False):
+        values = []
+        for cell in row:
+            value = cell.value
+            if isinstance(value, datetime) and value.time() == time.min and is_datetime(cell.number_format) == "date":
+                value = value.date()
+            values.append(value)
+        yield tuple(values)
 
 
 def reply_date_column(keys: list[str], *preferred: str) -> int | None:
@@ -167,7 +204,7 @@ class ReplyRecord:
     lookup_phones: tuple[str, ...] = ()
     placement_phone: str = ""
     placement_issue: str = ""
-    reply_days: frozenset[date] = frozenset()
+    reply_times: frozenset[date | datetime] = frozenset()
     undated_source: bool = False
 
 
@@ -303,11 +340,11 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
             excluded += 1
             continue
         date_index = positions.get("reply_date", len(row))
-        day = reply_day(row[date_index], day_first=True) if date_index < len(row) else None
+        timestamp = reply_timestamp(row[date_index], day_first=True) if date_index < len(row) else None
         records.append(ReplyRecord(
             values.get("name", ""), values["phone"], inbound_campaign_label(campaign),
             values.get("message_type", ""), tuple(row), values.get("account", ""),
-            reply_days=frozenset((day,)) if day is not None else frozenset(),
+            reply_times=frozenset((timestamp,)) if timestamp is not None else frozenset(),
             undated_source=not has_reply_dates,
         ))
     source = ReplySource(filename, tuple(records), excluded, sheet, headers, layout=layout,
@@ -359,7 +396,7 @@ def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = Tr
                     "Save the required worksheet as CSV and upload that file."
                 )
             sheet = candidates[0][0]
-            return _read_rows(sheet.iter_rows(values_only=True), filename, sheet.title,
+            return _read_rows(reply_xlsx_rows(sheet), filename, sheet.title,
                               require_campaign=require_campaign)
         finally:
             workbook.close()
@@ -437,7 +474,7 @@ def deduplicate_client_accounts(source: ReplySource) -> ReplySource:
                 duplicates += 1
                 first = unique[key]
                 campaign = PL_RECOVERY_CAMPAIGN if row.campaign == PL_RECOVERY_CAMPAIGN else first.campaign
-                unique[key] = replace(first, campaign=campaign, reply_days=first.reply_days | row.reply_days,
+                unique[key] = replace(first, campaign=campaign, reply_times=first.reply_times | row.reply_times,
                                       undated_source=first.undated_source or row.undated_source)
             else:
                 unique[key] = row
@@ -449,17 +486,17 @@ def deduplicate_client_accounts(source: ReplySource) -> ReplySource:
                    excluded_rows=source.excluded_rows + skipped, duplicate_rows=source.duplicate_rows + duplicates)
 
 
-def _client_activity(source: ReplySource) -> dict[tuple[str, str], set[date | None]]:
+def _client_activity(source: ReplySource) -> dict[tuple[str, str], set[date | datetime | None]]:
     activity = defaultdict(set)
     for row in source.records:
-        days = row.reply_days if source.has_reply_dates and not row.undated_source else (None,)
+        times = row.reply_times if source.has_reply_dates and not row.undated_source else (None,)
         if row.account:
-            activity["account", row.account.casefold()].update(days)
+            activity["account", row.account.casefold()].update(times)
         phone = normalized_phone(row.phone)
         if phone:
-            activity["phone", phone].update(days)
+            activity["phone", phone].update(times)
             if not row.account:
-                activity["phone without account", phone].update(days)
+                activity["phone without account", phone].update(times)
     return activity
 
 
@@ -480,8 +517,8 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
         touched = any(key in touch_activity for key in keys)
         matched = any(key in reply_activity for key in keys)
         if matched and clients.has_reply_dates and not row.undated_source:
-            replied = any(None in (days := reply_activity.get(key, ())) or not row.reply_days.isdisjoint(days)
-                          for key in keys)
+            replied = any(matches_reply_time(row.reply_times, reply_activity[key], window_days=0)
+                          for key in keys if key in reply_activity)
         else:
             replied = matched
         key = normalized_campaign(row.campaign)
@@ -497,16 +534,30 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
                             clients, touches, client_touches=tuple(outcomes))
 
 
-def _matches_reply_day(customer_days: set[date | None], agent_days: set[date | None], *,
-                       allow_later_replies: bool) -> bool:
-    if None in customer_days or None in agent_days or not customer_days.isdisjoint(agent_days):
-        return True
-    if not allow_later_replies:
+def matches_reply_time(customer_times, agent_times, *, window_days: int) -> bool:
+    """Find a reply at or after a customer message within the calendar-day window."""
+    if not agent_times:
         return False
-    agent_ordinals = {day.toordinal() for day in agent_days if day is not None}
-    return any(day.toordinal() + offset in agent_ordinals
-               for day in customer_days if day is not None
-               for offset in range(1, VIBER_REPLY_WINDOW_DAYS + 1))
+    # None denotes a source with no timestamp column. A date-only value still
+    # restricts the match to its calendar day and the configured window.
+    if None in customer_times or None in agent_times:
+        return True
+    latest_by_day = {}
+    for agent in agent_times:
+        day = agent.toordinal()
+        if not isinstance(agent, datetime):
+            latest_by_day[day] = None
+        elif day not in latest_by_day or (latest_by_day[day] is not None and agent > latest_by_day[day]):
+            latest_by_day[day] = agent
+    for customer in customer_times:
+        day = customer.toordinal()
+        if day in latest_by_day:
+            agent = latest_by_day[day]
+            if agent is None or not isinstance(customer, datetime) or agent >= customer:
+                return True
+        if any(day + offset in latest_by_day for offset in range(1, window_days + 1)):
+            return True
+    return False
 
 
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,
@@ -527,7 +578,7 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
                     alternate_ids[phone].add(name)
     people = {}
     campaign_labels = {}
-    days = {source: defaultdict(set) for source in SOURCE_NAMES}
+    times = {source: defaultdict(set) for source in SOURCE_NAMES}
     excluded_phone_rows = 0
     for source_name, source in sources.items():
         for row in source.records:
@@ -549,19 +600,19 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
             })
             group[source_name] += 1
             if match_dates:
-                days[source_name][identity, campaign_key].update((None,) if row.undated_source else row.reply_days)
+                times[source_name][identity, campaign_key].update((None,) if row.undated_source else row.reply_times)
     if match_mode == "phone":
         customer_source = next(source for source in SOURCE_NAMES if source != agent_replied_source)
         customers = {}
+        window_days = VIBER_REPLY_WINDOW_DAYS if allow_later_replies else 0
         for identity, person in people.items():
             person.campaigns = {key: group for key, group in person.campaigns.items() if group[customer_source]}
             if match_dates:
                 for key, group in person.campaigns.items():
                     match_key = (identity, key)
-                    customer_days = days[customer_source].get(match_key, set())
-                    agent_days = days[agent_replied_source].get(match_key, set())
-                    group["agent_replied"] = bool(group[agent_replied_source]) and _matches_reply_day(
-                        customer_days, agent_days, allow_later_replies=allow_later_replies)
+                    customer_times = times[customer_source].get(match_key, ())
+                    agent_times = times[agent_replied_source].get(match_key, ())
+                    group["agent_replied"] = matches_reply_time(customer_times, agent_times, window_days=window_days)
             if person.campaigns:
                 customers[identity] = person
         people = customers

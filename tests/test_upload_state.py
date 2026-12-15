@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import streamlit as st
-from openpyxl import Workbook
+from openpyxl import Workbook, load_workbook
 from streamlit.runtime.pages_manager import PagesManager
 from streamlit.testing.v1 import AppTest
 
@@ -78,8 +78,73 @@ class ClearUploadPageTests(unittest.TestCase):
         self.assertFalse(app.exception)
         self.assertEqual([title.value for title in app.title], ["DASHBOARD"])
         self.assertEqual([widget.proto.label for widget in app.main.get("file_uploader")],
-                         ["Source workbook", "Blast CSV files"])
+                         ["Source workbook", "Blast CSV files", "Email or Viber blast and bounce logs"])
         self.assertFalse(app.get("arrow_vega_lite_chart"))
+
+    def test_dashboard_downloads_one_bounce_summary_sheet_and_clears_stale_results(self):
+        key = "dashboard_bounce_upload"
+        uploads = {key: [
+            Upload("Email.csv", b"sg_message_id,email,event_type,indexone_uid\n"
+                  b"M1,One@example.com,sent,\n"
+                  b"M1,one@example.com,bounce,01\n"
+                  b"M1,two@example.com,bounce,\n"
+                  b"M2,one@example.com,processed,\n"
+                  b"M2,one@example.com,delivered,\n"
+                  b"M3,three@example.com,dropped,\n"
+                  b"M4,four@example.com,open,\n"
+                  b"M5,alternate@example.com,sent,01\n"),
+            Upload("Viber.csv", b"ID,Phone,Status,Message Type\n"
+                  b"V1,+63 917 123 4567,Bounced,Campaign Message\n"
+                  b"V2,09171234567,Bounced,Campaign Message\n"
+                  b"V3,09171234567,Delivered / Read,Campaign Message\n"
+                  b"V4,09181234567,Sent,Campaign Message\n"
+                  b"V5,09181234567,Sent,Agent Reply\n"),
+            Upload("Additional.xlsx", workbook_bytes(("ID", "Timestamp", "Phone", "Status"),
+                  ("V2", date(2026, 12, 13), "09171234567", "Bounced"), name="Logs")),
+        ]}
+        with patch.object(PagesManager, "uses_pages_directory", True), \
+                patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: uploads.get(kwargs["key"])), \
+                patch("streamlit.download_button") as downloads:
+            app = AppTest.from_file(str(ROOT / "app.py")).switch_page("pages/DASHBOARD.py").run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            download = next(call for call in downloads.call_args_list
+                            if call.kwargs.get("key") == "dashboard_bounce_summary_download")
+            self.assertEqual(download.kwargs["file_name"], "Bounce Summary.xlsx")
+            book = load_workbook(BytesIO(download.kwargs["data"]), data_only=True)
+            try:
+                self.assertEqual(book.sheetnames, ["Summary"])
+                rows = list(book["Summary"].values)
+                totals = rows.index(("Channel", "Unique accounts", "Blast attempts", "Bounced", "Sent"))
+                details = rows.index(("Channel", "Account", "Blast attempts", "Bounced", "Sent"))
+                self.assertEqual(rows[totals + 1:totals + 3], [("Email", 3, 5, 2, 3), ("Viber", 2, 4, 2, 2)])
+                self.assertEqual(rows[details + 1:], [
+                    ("Email", "four@example.com", 1, 0, 1), ("Email", "two@example.com", 1, 1, 0),
+                    ("Email", "01", 3, 1, 2), ("Viber", "09171234567", 3, 2, 1), ("Viber", "09181234567", 1, 0, 1),
+                ])
+            finally:
+                book.close()
+
+            downloads.reset_mock()
+            uploads[key] = [Upload("Viber.csv", b"ID,Phone,Status\nV2,09171234567,Bounced\n")]
+            app.run(timeout=20)
+            download = next(call for call in downloads.call_args_list
+                            if call.kwargs.get("key") == "dashboard_bounce_summary_download")
+            book = load_workbook(BytesIO(download.kwargs["data"]), data_only=True)
+            try:
+                rows = [row for row in book["Summary"].values if row[0] == "Viber"]
+                self.assertEqual(rows, [("Viber", 1, 1, 1, None), ("Viber", "09171234567", 1, 1, None)])
+            finally:
+                book.close()
+
+            downloads.reset_mock()
+            uploads[key] = [Upload("Viber.csv", b"Phone,Campaign\n09171234567,B2\n")]
+            app.run(timeout=20)
+            self.assertIn("Viber.csv", app.error[0].value)
+            self.assertFalse(downloads.called)
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertFalse(app.error)
+            self.assertNotIn("dashboard_bounce_summary", app.session_state)
 
     def test_dashboard_accepts_blast_csv_and_counts_its_contacts_and_placements(self):
         csv_key = "dashboard_source_csv_upload"

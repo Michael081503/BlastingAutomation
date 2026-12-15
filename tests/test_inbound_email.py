@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import csv
 import unittest
-from datetime import date
+from datetime import date, datetime
 from io import BytesIO, StringIO
 from pathlib import Path
 from unittest.mock import patch
@@ -79,6 +79,31 @@ class EmailMatchingTests(unittest.TestCase):
         empty = make_report([], [("H1", "outside@example.com", None, "Sent", "2026-11-16", "Agent")])
         self.assertEqual(empty.totals.unique_people, 0)
         self.assertEqual(empty.campaigns, ())
+
+    def test_sent_history_matches_by_manila_timestamp_and_keeps_excel_date_only_precision(self):
+        from test_inbound_campaign_lookup import workbook_bytes
+
+        customers = read_email_source("DC.xlsx", workbook_bytes([("Inbox", [
+            ("sender", "Campaign", "Received Date / Time"),
+            ("overnight@example.com", "B2", datetime(2026, 12, 14, 23, 59)),
+            ("earlier@example.com", "B2", datetime(2026, 12, 14, 15, 0)),
+            ("second-day@example.com", "B2", date(2026, 12, 14)),
+            ("outside-window@example.com", "B2", date(2026, 12, 14)),
+            ("date-only@example.com", "B2", datetime(2026, 12, 14, 15, 0)),
+        ])]), kind="dc")
+        history = read_email_source("History.xlsx", workbook_bytes([("History", [
+            ("email", "sent", "Date"),
+            ("overnight@example.com", "Reply", "2026-12-14T16:01:00Z"),
+            ("earlier@example.com", "Reply", "2026-12-14T06:59:00Z"),
+            ("second-day@example.com", "Reply", "2026-12-16 18:00"),
+            ("outside-window@example.com", "Reply", "2026-12-17 00:00"),
+            ("date-only@example.com", "Reply", date(2026, 12, 14)),
+        ])]), kind="history")
+
+        report = match_email_sources(customers, history)
+        self.assertEqual({row.email for row in report.accounts if report.is_replied(row)}, {
+            "overnight@example.com", "second-day@example.com", "date-only@example.com",
+        })
 
 
 class EmailReaderAndWorkbookTests(unittest.TestCase):
@@ -168,7 +193,7 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
         ]), kind="history")
         report = match_email_sources(dc, history)
         self.assertEqual([(row.campaign, row.agent_replied) for row in report.campaigns], [
-            ("SBC Cards B2", 0), ("SBC Cards B4", 1),
+            ("SBC Cards B2", 1), ("SBC Cards B4", 1),
         ])
 
         normal = [None] * len(headers)
@@ -221,14 +246,14 @@ class EmailReaderAndWorkbookTests(unittest.TestCase):
             sms_report = app.session_state["inbound_reply_sms_result"]["report"]
 
             uploads["inbound_reply_email_1_upload"] = Upload("history.csv", csv_bytes(
-                ("email", "sent", "Date"), [("customer0@example.com", "Sent reply", "2026-12-01")],
+                ("email", "sent", "Date"), [("customer0@example.com", "Sent reply", "2026-12-03")],
             ))
             app.run(timeout=20)
             self.assertFalse(app.exception)
             report = app.session_state["inbound_reply_email_result"]["report"]
             self.assertIs(report.dc, customer_source)
             self.assertEqual(report.totals.agent_replied, 0)
-            self.assertTrue(any("no dates in common" in message.value for message in app.info))
+            self.assertTrue(any("no sent replies dated within 2 Manila" in message.value for message in app.info))
 
             uploads["inbound_reply_email_2_upload"] = Upload("DC.xlsx", damaged.getvalue())
             app.run(timeout=20)
