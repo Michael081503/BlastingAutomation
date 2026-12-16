@@ -10,7 +10,9 @@ from openpyxl import Workbook, load_workbook
 from agent_cycle import AgentCycle
 from exports import build_csv_zip, build_excel_zip
 from pages.DASHBOARD import csv_placement_counts
-from reco_ptp import AFTER_PTP_WEEK, EXCLUDED_PTP_STATUS, UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG, prepare_ptp_outputs
+from reco_ptp import (
+    AFTER_PTP_WEEK, CONFLICTING_WORKBOOK_AGENT_CODES, EXCLUDED_PTP_STATUS, UNASSIGNED_DESTINATION, prepare_ptp_outputs,
+)
 
 
 def workbook_bytes(*sheets):
@@ -239,22 +241,25 @@ class PTPCampaignRoutingTests(unittest.TestCase):
                 row["primary_key"]: (row["Terms"], row["Monthly"])
                 for file in result.files if file.channel == channel for row in file.records
             }, expected)
-        self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 0)
+        self.assertEqual(result.summary[0][CONFLICTING_WORKBOOK_AGENT_CODES], 0)
 
-    def test_uses_remarks_by_as_workbook_cms_tagging(self):
+    def test_recognizes_workbook_agent_codes_without_using_the_header(self):
         today = date(2026, 12, 16)
         headers = ("account", "placement", "Area", "email", "phone_1", "CHCode")
         geo = workbook_bytes(("OVERALL", headers, [
             (account, "Level 1", "R3", f"{account}@example.com", "09171234567", "KTONGCO")
-            for account in ("001", "002", "003", "004")
+            for account in ("001", "002", "003", "004", "005")
         ]))
-        reco = workbook_bytes(("OVERALL", headers, [("005", "Level 6", None, None, None, None)]))
+        reco = workbook_bytes(("OVERALL", headers, [("006", "Level 6", None, None, None, None)]))
         source = workbook_bytes(
-            ("PTP", ("account", "ptp_date", "remark_by"), [("001", today, "JJERGUIZA")]),
-            ("PAID", ("account", "REMARKS BY", "CMS Taggings"), [
-                ("002", "SPMADRID", None),
-                ("003", "JJERGUIZA", "APMAMARIL"),
-                ("004", " ", None),
+            ("PTP", ("account", "ptp_date", "CMS Taggings", "Extra", "Name"), [
+                ("001", today, "UNRECOGNIZED", " jjerGuiza ", "Mamaril, Andrea"),
+            ]),
+            ("PAID", ("account", "Extra", None, "Name"), [
+                ("002", "SPMADRID", "FRBALBIRAN", None),
+                ("003", "JJERGUIZA", "APMAMARIL", None),
+                ("004", "Prior agent APMAMARIL", None, "Mamaril, Andrea"),
+                ("005", None, "APMAMARIL", None),
             ]),
         )
 
@@ -263,9 +268,11 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         expected = {
             "001": ("JJERGUIZA", "ERGUIZA, JOHN JOSHUA JIMENEZ"),
             "002": ("FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
-            "003": ("APMAMARIL", "MAMARIL, ANDREA PABLO"),
+            "003": ("KTONGCO", None),
             "004": ("KTONGCO", None),
+            "005": ("APMAMARIL", "MAMARIL, ANDREA PABLO"),
         }
+        self.assertEqual([row[CONFLICTING_WORKBOOK_AGENT_CODES] for row in result.summary], [0, 1])
         for channel in ("email", "viber"):
             with self.subTest(channel=channel):
                 assignments = {
@@ -307,13 +314,13 @@ class PTPCampaignRoutingTests(unittest.TestCase):
         expected = {
             "001": ("C001", "ROSVINOYA", ""), "002": ("C002", "APMAMARIL", "Andrea Mamaril"),
             "003": ("C003", "EXISTING", ""), "004": ("C004", "JBATALLER", "Jenayrine Bataller"),
-            "005": ("C005", "APMAMARIL", "MAMARIL, ANDREA PABLO"), "006": ("C006", "WORKBOOKCODE", ""),
+            "005": ("C005", "APMAMARIL", "MAMARIL, ANDREA PABLO"), "006": ("C006", "EXISTING", ""),
             "007": ("C007", "JJERGUIZA", "ERGUIZA, JOHN JOSHUA JIMENEZ"),
             "008": ("C008", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
             "009": ("C009", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
             "010": ("C010", "FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
         }
-        self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 1)
+        self.assertEqual(result.summary[0][CONFLICTING_WORKBOOK_AGENT_CODES], 0)
         with ZipFile(BytesIO(build_csv_zip(result.files))) as csv_zip, ZipFile(BytesIO(build_excel_zip(result.files))) as excel_zip:
             for channel in ("Email", "Viber"):
                 csv_assignments, excel_assignments = {}, {}

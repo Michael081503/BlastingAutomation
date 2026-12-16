@@ -38,14 +38,13 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_REMARKS_BY_HEADERS = {"remarkby", "remarksby"}
-PTP_OUTPUT_VERSION = 13
+PTP_OUTPUT_VERSION = 14
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
 UNASSIGNED_DESTINATION = "No designated output"
 AFTER_PTP_WEEK = "PTP Date after this week"
-UNMATCHED_CMS_TAG = "Workbook CMS tags without an agent name"
+CONFLICTING_WORKBOOK_AGENT_CODES = "Conflicting workbook agent codes"
 EXCLUDED_PTP_STATUS = "Excluded RPS or REPTP"
 PTP_STATUS_EXCLUSIONS = re.compile(r"(?<![a-z0-9])(?:RPS|REPTP)(?![a-z0-9])", re.IGNORECASE)
 PTP_DESTINATIONS = ("PL Recovery", "L1", "L6", "R3", "MINDANAO")
@@ -106,18 +105,8 @@ def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None
                         columns["cms_tagging"] = tag_columns[0]
                 return number, columns
         else:
-            headers = [normalize_header(value) for value in row]
-            workbook_tag = next(
-                (index for index, header in enumerate(headers) if header == "cmstaggings"),
-                columns.get("cms_tagging", columns.get("cms")),
-            )
-            if workbook_tag is not None:
-                columns["cms_tagging"] = workbook_tag
-            remarks_by = next((index for index, header in enumerate(headers) if header in PTP_REMARKS_BY_HEADERS), None)
-            if remarks_by is not None:
-                columns["remarks_by"] = remarks_by
             return number, {field: position for field, position in columns.items()
-                            if field in IDENTIFIER_FIELDS or field in {"product", "cms_tagging", "remarks_by"}}
+                            if field in IDENTIFIER_FIELDS or field in {"product", "FullName"}}
     return None
 
 
@@ -166,6 +155,27 @@ def _cell_text(row, columns: dict[str, int], field: str) -> str:
         return ""
     cell = row[columns[field]]
     return str(cell.value).strip() if cell.value is not None and cell.data_type != "e" else ""
+
+
+def _workbook_agent_codes(row, review_columns: set[int], customer_name_column: int | None) -> set[str]:
+    """Match complete cell values, preferring agent codes over agent names."""
+    codes, name_codes = set(), set()
+    for index, cell in enumerate(row):
+        if index in review_columns or cell.data_type == "e" or not isinstance(cell.value, str):
+            continue
+        value = cell.value.strip()
+        code = _source_agent_code(value)
+        if not code:
+            continue
+        code = PTP_AGENT_CODE_OVERRIDES.get(normalize_header(code), code.upper())
+        if code.casefold() not in PTP_AGENT_NAMES:
+            continue
+        value_key = normalize_header(value)
+        if value_key == normalize_header(code) or value_key in PTP_AGENT_CODE_OVERRIDES:
+            codes.add(code)
+        elif index != customer_name_column:
+            name_codes.add(code)
+    return codes or name_codes
 
 
 def _database_accounts(data: bytes, label: str, sheet_names: tuple[str, ...] | None = None):
@@ -331,8 +341,9 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
 
     first_identifier = min(columns[field] for field in IDENTIFIER_FIELDS if field in columns)
     totals_row = _extend_table(sheet, header_row, first_identifier + 1, column_count, output_columns)
+    review_columns = {column - 1 for column in output_columns}
     counts = Counter(dict.fromkeys(
-        (*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK, UNMATCHED_CMS_TAG,
+        (*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK, CONFLICTING_WORKBOOK_AGENT_CODES,
          EXCLUDED_PTP_STATUS), 0,
     ))
     week_end = ptp_week_end(today)
@@ -340,8 +351,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
         (date_group, destination): [] for date_group in ("", PTP_PAST_DUE, PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
     }
     source_rows = sheet.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=column_count)
-    last_saved_column = max(*columns.values(), *status_columns, promise_column or 0) + 1
-    saved_rows = saved_values.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=last_saved_column)
+    saved_rows = saved_values.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=column_count)
     for row_number, (source_row, saved_row) in enumerate(zip(source_rows, saved_rows), header_row + 1):
         if row_number == totals_row or all(_is_blank(cell.value) for cell in source_row if cell.column not in output_columns):
             continue
@@ -377,10 +387,11 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 counts[AFTER_PTP_WEEK] += 1
                 status = AFTER_PTP_WEEK
             else:
-                source_tag = _cell_text(saved_row, columns, "cms_tagging") or _cell_text(saved_row, columns, "remarks_by")
+                source_codes = _workbook_agent_codes(saved_row, review_columns, columns.get("FullName"))
+                if len(source_codes) > 1:
+                    counts[CONFLICTING_WORKBOOK_AGENT_CODES] += 1
+                source_tag = next(iter(source_codes)) if len(source_codes) == 1 else ""
                 record = _campaign_record(matches, source_ids, source_product, source_tag)
-                if source_tag and not record["cms_agent_name"]:
-                    counts[UNMATCHED_CMS_TAG] += 1
                 date_group = ""
                 if promise_date is not None:
                     record[PTP_DATE_HEADER] = promise_date
