@@ -38,13 +38,15 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 11
+PTP_OUTPUT_VERSION = 12
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
 UNASSIGNED_DESTINATION = "No designated output"
 AFTER_PTP_WEEK = "PTP Date after this week"
 UNMATCHED_CMS_TAG = "Workbook CMS tags without an agent name"
+EXCLUDED_PTP_STATUS = "Excluded RPS or REPTP"
+PTP_STATUS_EXCLUSIONS = re.compile(r"(?<![a-z0-9])(?:RPS|REPTP)(?![a-z0-9])", re.IGNORECASE)
 PTP_DESTINATIONS = ("PL Recovery", "L1", "L6", "R3", "MINDANAO")
 AREA_DESTINATIONS = {"r3": "R3", "region3": "R3", "mindanao": "MINDANAO"}
 LEVEL_DESTINATIONS = {**{f"level{number}": "L1" for number in range(1, 6)}, "level6": "L6"}
@@ -302,6 +304,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
     if header is None:
         raise AutomationError(f'The selected sheet "{sheet.title}" needs an account or card number column.')
     header_row, columns = header
+    status_columns = [cell.column - 1 for cell in sheet[header_row] if normalize_header(cell.value) == "statuscode"]
     promise_columns = [
         cell.column - 1 for cell in sheet[header_row] if normalize_header(cell.value) in PTP_DATE_HEADERS
     ] if include_ptp_date else []
@@ -324,17 +327,24 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
     first_identifier = min(columns[field] for field in IDENTIFIER_FIELDS if field in columns)
     totals_row = _extend_table(sheet, header_row, first_identifier + 1, column_count, output_columns)
     counts = Counter(dict.fromkeys(
-        (*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK, UNMATCHED_CMS_TAG), 0,
+        (*LOOKUP_STATUSES, MISSING_PTP_DATE, UNASSIGNED_DESTINATION, AFTER_PTP_WEEK, UNMATCHED_CMS_TAG,
+         EXCLUDED_PTP_STATUS), 0,
     ))
     week_end = ptp_week_end(today)
     groups: dict[tuple[str, str], list[dict[str, Any]]] = {
         (date_group, destination): [] for date_group in ("", PTP_PAST_DUE, PTP_FOLLOW_UP) for destination in PTP_DESTINATIONS
     }
     source_rows = sheet.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=column_count)
-    last_saved_column = max(max(columns.values()), promise_column or 0) + 1
+    last_saved_column = max(*columns.values(), *status_columns, promise_column or 0) + 1
     saved_rows = saved_values.iter_rows(min_row=header_row + 1, max_row=row_count, max_col=last_saved_column)
     for row_number, (source_row, saved_row) in enumerate(zip(source_rows, saved_rows), header_row + 1):
         if row_number == totals_row or all(_is_blank(cell.value) for cell in source_row if cell.column not in output_columns):
+            continue
+        if any(PTP_STATUS_EXCLUSIONS.search(str(saved_row[column].value or "")) for column in status_columns):
+            counts[EXCLUDED_PTP_STATUS] += 1
+            for column in output_columns[:-1]:
+                sheet.cell(row_number, column).value = None
+            sheet.cell(row_number, output_columns[-1], EXCLUDED_PTP_STATUS)
             continue
         source_ids = _source_identifiers(saved_row, columns)
         account = source_ids.get("primary_key", "").casefold()

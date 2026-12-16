@@ -10,7 +10,7 @@ from openpyxl import Workbook, load_workbook
 from agent_cycle import AgentCycle
 from exports import build_csv_zip, build_excel_zip
 from pages.DASHBOARD import csv_placement_counts
-from reco_ptp import AFTER_PTP_WEEK, UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG, prepare_ptp_outputs
+from reco_ptp import AFTER_PTP_WEEK, EXCLUDED_PTP_STATUS, UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG, prepare_ptp_outputs
 
 
 def workbook_bytes(*sheets):
@@ -28,6 +28,44 @@ def workbook_bytes(*sheets):
 
 
 class PTPCampaignRoutingTests(unittest.TestCase):
+    def test_status_code_excludes_rps_and_reptp_from_both_campaign_channels(self):
+        database_headers = ("account", "placement", "Area", "email", "phone_1")
+        geo = workbook_bytes(("OVERALL", database_headers, [
+            (account, "Level 1", "R3", f"{account}@example.com", "09171234567")
+            for account in ("001", "002", "003", "004")
+        ]))
+        reco = workbook_bytes(("OVERALL", database_headers, [("005", "Level 6", None, None, None)]))
+        today = date(2026, 12, 16)
+        source = workbook_bytes(
+            ("PTP", ("account", "ptp_date", "Status_Code"), [
+                ("001", today, "Outgoing Call - PTP OFFERED rps"),
+                ("002", today, "PTP - REPTP_NO DISCOUNT"),
+                ("003", today, "PTP - REPTP RPS INSTALLMENT"),
+                ("004", today, "EMAIL BLAST SENT - PTP NO DISCOUNT"),
+            ]),
+            ("PAID", ("account", "Status Code"), [
+                ("001", "EMAIL BLAST SENT - CLAIMING PAID"),
+                ("003", "RePTP_OFFERED OTP DISCOUNT"),
+            ]),
+        )
+
+        result = prepare_ptp_outputs(source, ("PTP", "PAID"), geo, reco, today=today)
+
+        self.assertEqual({file.filename: [row["primary_key"] for row in file.records] for file in result.files}, {
+            f"RECO PTP - {group} - R3_{channel}.csv": [account]
+            for group, account in (("PTP - FFUP", "004"), ("PAID", "001"))
+            for channel in ("Email", "Viber")
+        })
+        self.assertEqual([row[EXCLUDED_PTP_STATUS] for row in result.summary], [3, 1])
+        self.assertEqual([row["Matched"] for row in result.summary], [1, 1])
+        review = load_workbook(BytesIO(result.placement_workbook), read_only=True)
+        try:
+            headers, *rows = review["PTP"].values
+            statuses = [row[headers.index("Lookup Status")] for row in rows]
+            self.assertEqual(statuses, [EXCLUDED_PTP_STATUS] * 3 + ["Matched"])
+        finally:
+            review.close()
+
     def test_sunday_cutoff_moves_to_next_sunday_on_monday(self):
         headers = ("account", "placement", "Area", "email", "phone_1")
         geo = workbook_bytes(("OVERALL", headers, [("001", "Level 1", "R3", "geo@example.com", "09171234567")]))

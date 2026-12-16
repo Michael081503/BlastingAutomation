@@ -12,7 +12,7 @@ from automation import PTP_DATE_HEADER, XLSX_MIME, AutomationError, inspect_work
 from branding import render_bank_branding
 from exports import SOURCE_CMS_TAGGING_VERSION, build_csv_zip, build_excel_zip, build_export_csv, build_export_excel
 from reco_ptp import (
-    AFTER_PTP_WEEK, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, PTP_OUTPUT_VERSION, PTP_PAST_DUE,
+    AFTER_PTP_WEEK, EXCLUDED_PTP_STATUS, MISSING_PTP_DATE, PTP_DESTINATIONS, PTP_FOLLOW_UP, PTP_OUTPUT_VERSION, PTP_PAST_DUE,
     UNASSIGNED_DESTINATION, UNMATCHED_CMS_TAG,
     placement_database_sheets, prepare_ptp_outputs, ptp_agent_orders, ptp_week_end,
 )
@@ -124,6 +124,9 @@ def render_reco_ptp(inputs=None) -> None:
             st.error(str(exc))
             return
     st.session_state["reco_ptp_result"] = (signature, result)
+    excluded = sum(row[EXCLUDED_PTP_STATUS] for row in result.summary)
+    if excluded:
+        st.info(f"Excluded {excluded:,} rows with RPS or REPTP in Status Code.")
     missing_dates = sum(row[MISSING_PTP_DATE] for row in result.summary)
     if missing_dates:
         st.warning(f"{missing_dates:,} matched rows need a valid PTP Date before export. See Placement lookup details.")
