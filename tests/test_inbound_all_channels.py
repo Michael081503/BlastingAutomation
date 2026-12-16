@@ -29,6 +29,29 @@ class Upload(BytesIO):
 
 
 class MultipleReplyUploadTests(unittest.TestCase):
+    def test_insurance_viber_uses_bank_campaign_and_excludes_bounced_touches(self):
+        from inbound_reply_page import prepare_viber_report
+
+        agents = Upload("insurance-agent.csv", csv_bytes(
+            ("Phone", "Bank Campaign", "Campaign", "Timestamp", "Message Type", "Status"), [
+                ("+63 917 123 4567", "SBC Insurance", "Another label", "2026-11-05", "Agent Reply", "Delivered / Read"),
+                ("09171234567", "SBC Insurance", "Another label", "2026-11-06", "Agent Reply", "Delivered"),
+                ("09181234567", "SBC Insurance", "Another label", "2026-11-07", "Agent Reply", "Bounced"),
+            ],
+        ))
+        customers = Upload("insurance-clients.csv", csv_bytes(
+            ("Phone", "Bank Campaign", "Timestamp", "Message Type"), [
+                ("09171234567", "SBC Insurance", "2026-11-27", "Inbound Reply"),
+                ("09181234567", "SBC Insurance", "2026-11-28", "Inbound Reply"),
+            ],
+        ))
+        with patch("inbound_reply_page.st.session_state", {}):
+            report = prepare_viber_report([agents], [customers], monthly_activity=True)
+
+        campaign, = report.campaigns
+        self.assertEqual((campaign.campaign, campaign.unique_people, campaign.agent_replied), ("SBC Insurance", 2, 1))
+        self.assertEqual(len(report.campaign_replies.records), 2)
+
     def test_viber_monthly_counts_agent_replies_across_uploaded_dates(self):
         from inbound_reply_page import prepare_viber_report
 

@@ -146,7 +146,7 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_viber_result", None)
         try:
-            agents, customers = read_viber_uploads(agent_files, customer_files)
+            agents, customers = read_viber_uploads(agent_files, customer_files, monthly_activity=monthly_activity)
             agent_activity_available = (any(normalized_phone(row.phone) for row in agents.records) if agents.records
                                         else bool(agents.headers))
             if lookup is not None:
@@ -302,20 +302,24 @@ def merge_phone_sources(sources: list[ReplySource]) -> ReplySource:
     )
 
 
-def read_viber_uploads(agent_files, customer_files) -> tuple[ReplySource, ReplySource]:
+def read_viber_uploads(agent_files, customer_files, *, monthly_activity: bool = False) -> tuple[ReplySource, ReplySource]:
     """Read Viber message logs and agent touch lists from the selected upload slots."""
     agents, customers = [], []
     for files, slot in ((customer_files, customers), (agent_files, agents)):
         for name, data in files:
             source = read_reply_source(name, data, require_campaign=False)
-            headers = {normalized_name(header).replace(" ", "") for header in source.headers}
+            headers = [normalized_name(header).replace(" ", "") for header in source.headers]
             if "messagetype" not in headers:
                 slot.append(source)
                 continue
 
             by_type = {"agent reply": [], "inbound reply": []}
+            status_column = headers.index("status") if monthly_activity and headers.count("status") == 1 else None
             for row in source.records:
                 message_type = normalized_name(row.message_type)
+                if (message_type == "agent reply" and status_column is not None and status_column < len(row.source_values)
+                        and normalized_name(str(row.source_values[status_column] or "")) == "bounced"):
+                    continue
                 if message_type in by_type:
                     by_type[message_type].append(row)
             inbound_only = source.records and len(by_type["inbound reply"]) == len(source.records)
@@ -624,7 +628,7 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
         )
         if monthly_activity:
             st.caption("Agent Worked counts each customer once per campaign when the uploads contain an agent reply "
-                       "or a verified agent touch on any date.")
+                       "or a verified agent touch on any date. Bounced agent replies are excluded.")
         else:
             st.caption("Agent replies match the same phone number and campaign at or after a customer message "
                        f"on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} calendar days.")

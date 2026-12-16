@@ -15,7 +15,7 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 17
+VIBER_REPLY_VERSION = 18
 VIBER_REPLY_WINDOW_DAYS = 2
 VIBER_AGENT_TOUCH_VERSION = 2
 SMS_CLIENT_TOUCH_VERSION = 4
@@ -24,7 +24,8 @@ CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
 CAMPAIGN_COLUMN_ALIASES_VERSION = 1
 INBOUND_CSV_DELIMITER_VERSION = 1
-CAMPAIGN_HEADER_ALIASES = {"campaign", "campaigns", "bankcampaign", "bankcampaigns", "campaignname"}
+BANK_CAMPAIGN_HEADERS = {"bankcampaign", "bankcampaigns"}
+CAMPAIGN_HEADER_ALIASES = {"campaign", "campaigns", "campaignname", *BANK_CAMPAIGN_HEADERS}
 VIBER_CAMPAIGN_REPLIED_VERSION = 1
 VIBER_AGENT_REPLIED_SOURCE = "campaign_replies"
 VIBER_PHONE_MATCHING_VERSION = 1
@@ -298,7 +299,11 @@ def _header_positions(row: Iterable, *, require_campaign: bool = True) -> tuple[
     for field_name, names in aliases.items():
         matches = [index for index, key in enumerate(keys) if key in names]
         if len(matches) > 1:
-            return None
+            if field_name != "campaign":
+                return None
+            matches = [index for index in matches if keys[index] in BANK_CAMPAIGN_HEADERS]
+            if len(matches) != 1:
+                return None
         if matches:
             positions[field_name] = matches[0]
     if not layout:
