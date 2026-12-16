@@ -11,7 +11,7 @@ from functools import partial
 import streamlit as st
 
 from inbound_reply import (
-    VIBER_REPLY_VERSION, VIBER_REPLY_WINDOW_DAYS, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
+    VIBER_REPLY_VERSION, VIBER_AGENT_TOUCH_VERSION, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
     INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
     build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
@@ -136,7 +136,7 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
         return None
     agent_files, customer_files = upload_contents(agent_uploads), upload_contents(customer_uploads)
     signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, VIBER_MATCHING_PAGE_VERSION,
-                 VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION,
+                 VIBER_REPLY_VERSION, VIBER_AGENT_TOUCH_VERSION, INBOUND_CSV_DELIMITER_VERSION,
                  VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE, PHONE_CAMPAIGN_LOOKUP_VERSION,
                  upload_signature(agent_files), upload_signature(customer_files),
                  lookup.signature if lookup is not None else None)
@@ -148,8 +148,8 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
             if lookup is not None:
                 customers = apply_phone_campaign_lookup(customers, lookup)
                 agents = apply_phone_campaign_lookup(agents, lookup)
-            report = match_viber_sources(customers, agents,
-                                         agent_replied_source=VIBER_AGENT_REPLIED_SOURCE, match_mode=VIBER_MATCH_MODE)
+            report = match_viber_sources(customers, agents, agent_replied_source=VIBER_AGENT_REPLIED_SOURCE,
+                                         match_mode=VIBER_MATCH_MODE, match_timestamps=False)
             cached = {"signature": signature, "report": report}
         except InboundReplyError as error:
             cached = {"signature": signature, "error": str(error)}
@@ -298,7 +298,7 @@ def merge_phone_sources(sources: list[ReplySource]) -> ReplySource:
 
 
 def read_viber_uploads(agent_files, customer_files) -> tuple[ReplySource, ReplySource]:
-    """Use message direction in Viber exports and upload slots in custom reply lists."""
+    """Read Viber message logs and agent touch lists from the selected upload slots."""
     agents, customers = [], []
     for files, slot in ((customer_files, customers), (agent_files, agents)):
         for name, data in files:
@@ -313,6 +313,10 @@ def read_viber_uploads(agent_files, customer_files) -> tuple[ReplySource, ReplyS
                 message_type = normalized_name(row.message_type)
                 if message_type in by_type:
                     by_type[message_type].append(row)
+            if slot is agents and source.records and len(by_type["inbound reply"]) == len(source.records):
+                # A worked list can contain the customer messages the agents touched.
+                agents.append(source)
+                continue
             for destination, records in ((agents, by_type["agent reply"]), (customers, by_type["inbound reply"])):
                 if records or destination is slot:
                     destination.append(replace(source, records=tuple(records),
@@ -543,7 +547,7 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
 def render_viber_details(report: ViberReplyReport, report_date: date | None = None) -> None:
     totals = report.totals
     for column, label, value in zip(st.columns(4),
-                                    ("Customer Viber replies", "Replied by agents", "Awaiting agent reply", "Found in both reply sources"),
+                                    ("Customer Viber replies", "Worked by agents", "Awaiting agent reply", "Found in both reply sources"),
                                     (totals.unique_people, totals.agent_replied, totals.awaiting_reply, totals.matched_both_files)):
         column.metric(label, f"{value:,}")
     st.caption(
@@ -582,18 +586,14 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
     with st.container():
         st.markdown("**Viber matching details**")
         st.write(
-            f"Agent replies: {len(report.campaign_replies.records):,} rows. "
+            f"Agent activity: {len(report.campaign_replies.records):,} rows. "
             f"Customer replies: {len(report.message_logs.records):,} rows. "
             f"{totals.unique_people:,} unique customer phone numbers."
         )
         st.caption(
-            "Viber exports use Message Type to identify Agent Reply and Inbound Reply rows. "
+            "Viber file 1 accepts agent replies and touch lists, including lists labeled Inbound Reply. "
             "Matching uses phone numbers, normalizing spaces, punctuation and Philippine +63/0 formats. "
-            "Names are shown for reference. Rows without a usable phone number are excluded and counted. "
-            "An agent reply counts for the same phone number and campaign at or after a customer message "
-            f"on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} calendar days. "
-            "Numbers found only in the customer replies await an agent reply. "
-            "Numbers found only in the agent replies are outside the customer-reply population."
+            "Agent Worked counts each customer once per campaign when the uploads show at least one touch on any date."
         )
         excluded = report.message_logs.excluded_rows + report.campaign_replies.excluded_rows + report.excluded_phone_rows
         if excluded:
@@ -640,7 +640,7 @@ def render_inbound_reply() -> None:
                         help_text = ("Email History with sent agent replies." if number == 1 else
                                      "DC Checking supplies Email Reply counts from all receiving mailboxes, matched by sender.")
                     elif channel == "VIBER":
-                        help_text = ("Message logs export containing Agent Reply rows." if number == 1 else
+                        help_text = ("Upload Viber agent replies or an agent touch list." if number == 1 else
                                      "Campaign replies export containing Inbound Reply rows from customers.")
                     elif channel == "SMS":
                         help_text = ("Upload SMS agent replies or one or more Agent Touch workbooks." if number == 1 else

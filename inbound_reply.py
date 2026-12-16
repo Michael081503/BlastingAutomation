@@ -17,6 +17,7 @@ from typing import Iterable
 
 VIBER_REPLY_VERSION = 17
 VIBER_REPLY_WINDOW_DAYS = 2
+VIBER_AGENT_TOUCH_VERSION = 1
 SMS_CLIENT_TOUCH_VERSION = 4
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
@@ -562,12 +563,12 @@ def matches_reply_time(customer_times, agent_times, *, window_days: int) -> bool
 
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,
                         agent_replied_source: str, match_mode: str,
-                        allow_later_replies: bool = True) -> ViberReplyReport:
-    """Phone reports count customer replies, matching agent responses within each campaign."""
+                        allow_later_replies: bool = True, match_timestamps: bool = True) -> ViberReplyReport:
+    """Count customer replies and match agent activity within each campaign."""
     if agent_replied_source not in SOURCE_NAMES or match_mode not in MATCH_MODES:
         raise InboundReplyError("Choose the agent-replied file and a person matching rule.")
     sources = dict(zip(SOURCE_NAMES, (message_logs, campaign_replies)))
-    match_dates = match_mode == "phone" and all(source.has_reply_dates for source in sources.values())
+    match_dates = match_timestamps and match_mode == "phone" and all(source.has_reply_dates for source in sources.values())
     # Retain the legacy name matcher; phone matching requires an actual number.
     alternate_ids = defaultdict(set)
     if match_mode == "name":

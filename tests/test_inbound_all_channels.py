@@ -29,6 +29,34 @@ class Upload(BytesIO):
 
 
 class MultipleReplyUploadTests(unittest.TestCase):
+    def test_viber_counts_inbound_only_agent_touch_list_across_upload_dates(self):
+        from inbound_reply_page import prepare_viber_report
+
+        headers = ("Phone", "Bank Campaign", "Timestamp", "Message Type", "Reply Content")
+
+        def upload(name, rows):
+            return Upload(name, csv_bytes(headers, [(*row, "Inbound Reply", "Example message") for row in rows]))
+
+        customers = [
+            upload("customer-first.csv", [("09171234567", "A", "2026-11-12"), ("09181234567", "A", "2026-11-04")]),
+            upload("customer-second.csv", [("+63 917 123 4567", "A", "2026-11-28"), ("09191234567", "A", "2026-11-28")]),
+        ]
+        agents = [upload("worked.csv", [
+            ("09171234567", "A", "2026-11-01"),
+            ("+63 917 123 4567", "A", "2026-11-03"),
+            ("09181234567", "A", "2026-11-24"),
+            ("09191234567", "B", "2026-11-28"),
+            ("09201234567", "A", "2026-11-28"),
+        ])]
+
+        with patch("inbound_reply_page.st.session_state", {}):
+            report = prepare_viber_report(agents, customers)
+
+        self.assertEqual(len(report.message_logs.records), 4)
+        self.assertEqual(len(report.campaign_replies.records), 5)
+        self.assertEqual([(row.campaign, row.unique_people, row.agent_replied, row.awaiting_reply)
+                          for row in report.campaigns], [("A", 3, 2, 1)])
+
     def test_all_channels_combine_agent_and_customer_files(self):
         from streamlit.testing.v1 import AppTest
         from upload_state import render_clear_all_files
@@ -276,7 +304,7 @@ class AllChannelsPageTests(unittest.TestCase):
             finally:
                 book.close()
 
-    def test_viber_and_email_count_later_replies_on_page_and_in_excel(self):
+    def test_viber_counts_any_touch_and_email_keeps_its_reply_window_on_page_and_in_excel(self):
         from streamlit.testing.v1 import AppTest
 
         phone_headers = ("Phone", "Campaign", "Timestamp")
@@ -319,17 +347,16 @@ class AllChannelsPageTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             summary = next(call.args[0] for call in html.call_args_list if "AGENT WORKED" in call.args[0])
-            self.assertEqual(table_cells(summary)[0][12:], ["2", "66.67%", "4", "80.00%", "2", "40.00%"])
+            self.assertEqual(table_cells(summary)[0][12:], ["2", "66.67%", "4", "80.00%", "4", "80.00%"])
             call = next(call for call in downloads.call_args_list
                         if call.kwargs.get("key") == "inbound_reply_summary_download")
             with BytesIO(call.kwargs["data"]()) as data:
                 book = load_workbook(data, data_only=True)
                 try:
-                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [2, 4, 2])
+                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [2, 4, 4])
                     self.assertEqual([book[name]["B2"].value for name in
-                                      ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, 3, 1])
-                    self.assertEqual([book["Viber Unreplied"][f"D{row}"].value for row in (4, 5, 6)],
-                                     ["09191234567", "09201234567", "09211234567"])
+                                      ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, 1, 1])
+                    self.assertEqual(book["Viber Unreplied"]["D4"].value, "09191234567")
                     self.assertEqual(book["Summary"]["M5"].value, 1)
                 finally:
                     book.close()

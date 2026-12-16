@@ -414,7 +414,7 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
     for channel, count_column, percent_column, definition in (
         ("EMAIL", "M", "N", "Unique customers with a matched sent email."),
         ("SMS", "O", "P", "Unique customers in the agent-reply upload, or clients with a logged touch in Agent Touch reports."),
-        ("VIBER", "Q", "R", "Unique customers in the agent-reply upload for the same campaign."),
+        ("VIBER", "Q", "R", "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date."),
     ):
         sheet[f"{count_column}3"].comment = Comment(definition, "INBOUND REPLY")
         sheet[f"{percent_column}3"].comment = Comment(

@@ -13,7 +13,7 @@ from time import sleep
 if "_REFRESH_LOCK" not in globals():
     _REFRESH_LOCK = RLock()
 STARTUP_RECOVERY_VERSION = 1
-STARTUP_INTERFACE_VERSION = 18
+STARTUP_INTERFACE_VERSION = 19
 _MAX_REFRESH_ATTEMPTS = 3
 
 
@@ -205,7 +205,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
         ("sbc_insurance", ("SBC_INSURANCE_VERSION", "SBC_INSURANCE_MASTERLIST_VERSION", "SBC_INSURANCE_AUTOMATIC_STATUS_VERSION", "SBC_INSURANCE_INCLUDED_STATUSES", "read_insurance_source", "prepare_insurance", "build_filtered_datagrid", "inspect_insurance_masterlist", "read_insurance_masterlist"), ("automation", "exports", "autostat", "email_validation")),
         ("sbc_insurance_page", ("SBC_INSURANCE_PAGE_VERSION", "render_sbc_insurance"), ("sbc_insurance", "automation", "exports", "upload_state")),
         ("blast_schedule", ("MIN_PLANNED_CHANNELS", "BlastDay", "build_schedule", "load_overrides", "save_override"), ()),
-        ("inbound_reply", ("VIBER_REPLY_VERSION", "VIBER_REPLY_WINDOW_DAYS", "SMS_CLIENT_TOUCH_VERSION", "CUSTOMER_REPLY_POPULATION_VERSION", "CAMPAIGN_COLUMN_ALIASES_VERSION", "INBOUND_CSV_DELIMITER_VERSION", "SBF_CAMPAIGN_EXCLUSION_VERSION", "VIBER_CAMPAIGN_REPLIED_VERSION", "VIBER_AGENT_REPLIED_SOURCE", "VIBER_PHONE_MATCHING_VERSION", "VIBER_MATCH_MODE", "VIBER_UNREPLIED_WORKBOOK_VERSION", "match_viber_sources", "read_reply_source", "combine_reply_rows", "reply_day", "reply_timestamp", "matches_reply_time", "build_unreplied_workbook", "replied_records", "build_reply_workbook", "normalized_campaign", "inbound_campaign_label", "ReplySource.unmatched_records", "ReplyRecord.lookup_phones", "ReplyRecord.placement_phone", "PL_RECOVERY_CAMPAIGN", "SBLEGAL_CAMPAIGN", "R3_CAMPAIGN", "append_report_detail_rows", "fit_report_text", "INBOUND_MESSAGE_COLUMN_WIDTH", "EXCEL_MAX_ROW_HEIGHT"), ()),
+        ("inbound_reply", ("VIBER_REPLY_VERSION", "VIBER_REPLY_WINDOW_DAYS", "VIBER_AGENT_TOUCH_VERSION", "SMS_CLIENT_TOUCH_VERSION", "CUSTOMER_REPLY_POPULATION_VERSION", "CAMPAIGN_COLUMN_ALIASES_VERSION", "INBOUND_CSV_DELIMITER_VERSION", "SBF_CAMPAIGN_EXCLUSION_VERSION", "VIBER_CAMPAIGN_REPLIED_VERSION", "VIBER_AGENT_REPLIED_SOURCE", "VIBER_PHONE_MATCHING_VERSION", "VIBER_MATCH_MODE", "VIBER_UNREPLIED_WORKBOOK_VERSION", "match_viber_sources", "read_reply_source", "combine_reply_rows", "reply_day", "reply_timestamp", "matches_reply_time", "build_unreplied_workbook", "replied_records", "build_reply_workbook", "normalized_campaign", "inbound_campaign_label", "ReplySource.unmatched_records", "ReplyRecord.lookup_phones", "ReplyRecord.placement_phone", "PL_RECOVERY_CAMPAIGN", "SBLEGAL_CAMPAIGN", "R3_CAMPAIGN", "append_report_detail_rows", "fit_report_text", "INBOUND_MESSAGE_COLUMN_WIDTH", "EXCEL_MAX_ROW_HEIGHT"), ()),
         ("reco_ptp", ("placement_database_sheets", "prepare_ptp_outputs", "PTP_FOLLOW_UP", "MISSING_PTP_DATE", "EXCLUDED_PTP_STATUS",
                       "PTP_DESTINATIONS", "UNASSIGNED_DESTINATION", "AFTER_PTP_WEEK", "CONFLICTING_WORKBOOK_AGENT_CODES", "ptp_week_end"),
          ("automation", "autostat", "exports", "email_validation", "phone_validation", "folder_output", "inbound_reply")),
