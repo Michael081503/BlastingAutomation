@@ -423,7 +423,7 @@ class StartupTests(unittest.TestCase):
             import app
 
             legacy_refresh.assert_not_called()
-            assert app_startup.STARTUP_INTERFACE_VERSION == 17
+            assert app_startup.STARTUP_INTERFACE_VERSION == 18
             assert app.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert exports.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert app.NEW_ENDO_AGENT_CODES is export_config.NEW_ENDO_AGENT_CODES
@@ -449,6 +449,27 @@ class StartupTests(unittest.TestCase):
             legacy_refresh.assert_not_called()
             assert blast_schedule.MIN_PLANNED_CHANNELS == 2
             assert app_startup.refresh_application_modules() == set()
+        """)
+
+    def test_app_refreshes_a_cached_reco_ptp_before_exporting(self):
+        self.run_isolated("""
+            from unittest.mock import Mock
+            import app_startup, reco_ptp
+            from pages import RECO_PTP
+
+            app_startup.STARTUP_INTERFACE_VERSION = 17
+            legacy_refresh = Mock(return_value=set())
+            app_startup.refresh_application_modules = legacy_refresh
+            del reco_ptp.EXCLUDED_PTP_STATUS
+            legacy_prepare = Mock()
+            RECO_PTP.prepare_ptp_outputs = legacy_prepare
+
+            import app
+
+            legacy_refresh.assert_not_called()
+            assert reco_ptp.EXCLUDED_PTP_STATUS == 'Excluded RPS or REPTP'
+            assert RECO_PTP.prepare_ptp_outputs is reco_ptp.prepare_ptp_outputs
+            assert app.render_reco_ptp is RECO_PTP.render_reco_ptp
         """)
 
     def test_schedule_page_refreshes_when_the_app_entry_point_is_still_cached(self):
