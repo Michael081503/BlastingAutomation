@@ -29,6 +29,7 @@ ALL_CHANNEL_REPLY_LABELS_VERSION = 1
 CHANNEL_UNREPLIED_SHEETS_VERSION = 1
 AGENT_REPLIED_SHEET_VERSION = 1
 SOURCE_CAMPAIGN_LABELS_VERSION = 1
+MONTHLY_REPORT_PREFIX = "MONTHLY ACTIVITY — AS OF "
 PERCENT_COLUMNS = frozenset({3, 5, 7, 13, 15, 17})
 UNREPLIED_SHEET_ZOOM = 70
 UNREPLIED_HEADER_ROW_HEIGHT = 33
@@ -58,6 +59,11 @@ def nonnegative_count(value) -> int | None:
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
+def report_heading(report_date: date, *, monthly_activity: bool = False) -> str:
+    day = f"{report_date.strftime('%B').upper()} {report_date.day}, {report_date.year}"
+    return f"{MONTHLY_REPORT_PREFIX}{day}" if monthly_activity else f"{day} DATA"
+
+
 def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
     """Read the report date and entered counts from an Inbound Reply workbook."""
     from openpyxl import load_workbook
@@ -72,8 +78,10 @@ def read_summary_totals(data: bytes) -> tuple[date, dict[str, dict[str, int]]]:
             if (groups[:3] != ("CAMPAIGN", "ACTIVE TICKET", "DC WORKED") or
                     tuple(channels[i] for i in (2, 4, 6)) != ("EMAIL", "SMS", "VIBER")):
                 raise ValueError
-            heading = next(value for value in title if isinstance(value, str) and value.endswith(" DATA"))
-            report_date = datetime.strptime(heading[:-5], "%B %d, %Y").date()
+            heading = next(value for value in title if isinstance(value, str)
+                           and (value.endswith(" DATA") or value.startswith(MONTHLY_REPORT_PREFIX)))
+            date_label = heading.removeprefix(MONTHLY_REPORT_PREFIX).removesuffix(" DATA")
+            report_date = datetime.strptime(date_label, "%B %d, %Y").date()
             totals = {}
             for row in rows:
                 if not isinstance(row[0], str) or not row[0].strip():
@@ -116,9 +124,9 @@ def merge_campaign_totals(report_date: date, campaign_totals: dict | None) -> di
 
 def summary_rows(campaign: str, report_date: date, sent_to_ops: str, viber_report=None,
                   email_report=None, campaign_totals: dict | None = None, sms_report=None,
-                  *, source_campaigns=()) -> list[list]:
+                  *, source_campaigns=(), monthly_activity: bool = False) -> list[list]:
     campaign_totals = merge_campaign_totals(report_date, campaign_totals)
-    email_worked = getattr(email_report, "worked_by_campaign", None)
+    email_worked = getattr(email_report, "worked_by_campaign", None) if monthly_activity else None
     sms_touches = None if sms_report is None or sms_report.client_touches is None else Counter(
         normalized_campaign(record.campaign) for record, touched in sms_report.client_touches if touched
     )
@@ -381,7 +389,8 @@ def build_unmatched_workbook(sources: dict[str, EmailSource | ReplySource]) -> b
 
 def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
                            viber_report=None, email_report=None, campaign_totals: dict | None = None,
-                           sms_report=None, channel_statuses: dict | None = None, *, source_campaigns=()) -> bytes:
+                           sms_report=None, channel_statuses: dict | None = None, *, source_campaigns=(),
+                           monthly_activity: bool = False) -> bytes:
     from openpyxl import Workbook
     from openpyxl.comments import Comment
     from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
@@ -395,7 +404,7 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
     for cell_range in ("A1:K1", "L1:L3", "M1:R2", "A2:A3", "B2:B3", "C2:H2", "I2:K2"):
         sheet.merge_cells(cell_range)
     labels = {
-        "A1": f"{report_date.strftime('%B').upper()} {report_date.day}, {report_date.year} DATA",
+        "A1": report_heading(report_date, monthly_activity=monthly_activity),
         "L1": "SENT TO OPS", "M1": "AGENT WORKED", "A2": "CAMPAIGN", "B2": "ACTIVE TICKET",
         "C2": "DC WORKED", "I2": "UNIQUE RESULT",
         "C3": "EMAIL", "D3": "%", "E3": "SMS", "F3": "%", "G3": "VIBER", "H3": "%",
@@ -414,16 +423,23 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
             f"Unique customer accounts that replied through {channel}, regardless of receiving inbox or assigned agent. "
             "Repeated replies count once per phone number within each campaign. "
             "Contacts found only in the agent-replies file are excluded.", "INBOUND REPLY")
-    for channel, count_column, percent_column, definition in (
-        ("EMAIL", "M", "N", "Unique customers with at least one sent Email History entry on any uploaded date."),
-        ("SMS", "O", "P", "Unique customers with at least one logged agent call or SMS reply on any uploaded date."),
-        ("VIBER", "Q", "R", "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date."),
+    worked_definitions = (
+        "Unique customers with a confirmed sent Email reply within the report's reply window.",
+        "Unique customers in the agent-reply upload, or clients with a logged call in Agent Touch files.",
+        "Unique customers with a confirmed Viber reply in the same campaign within the report's reply window.",
+    ) if not monthly_activity else (
+        "Unique customers with at least one sent Email History entry on any uploaded date.",
+        "Unique customers with at least one logged agent call or SMS reply on any uploaded date.",
+        "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date.",
+    )
+    for (channel, count_column, percent_column), definition in zip(
+        (("EMAIL", "M", "N"), ("SMS", "O", "P"), ("VIBER", "Q", "R")), worked_definitions,
     ):
         sheet[f"{count_column}3"].comment = Comment(definition, "INBOUND REPLY")
         sheet[f"{percent_column}3"].comment = Comment(
             f"{channel} AGENT WORKED divided by {channel} REPLY × 100.", "INBOUND REPLY")
     campaign_rows = summary_rows(campaign, report_date, sent_to_ops, viber_report, email_report, campaign_totals, sms_report,
-                                 source_campaigns=source_campaigns)
+                                 source_campaigns=source_campaigns, monthly_activity=monthly_activity)
     for row in campaign_rows:
         sheet.append(row)
     last_campaign_row = sheet.max_row

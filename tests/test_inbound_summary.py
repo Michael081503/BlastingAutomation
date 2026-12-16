@@ -530,7 +530,9 @@ class GroupedSummaryTests(unittest.TestCase):
 
         report_date = date(2026, 11, 12)
         totals = {campaign_totals_key(report_date, "Manual"): {"active_ticket": 0, "dc_email": 10}}
-        book = load_workbook(BytesIO(build_summary_workbook("Manual", report_date, "NO", campaign_totals=totals)))
+        data = build_summary_workbook("Manual", report_date, "NO", campaign_totals=totals, monthly_activity=True)
+        self.assertEqual(read_summary_totals(data), (report_date, {"Manual": {"active_ticket": 0, "dc_email": 10}}))
+        book = load_workbook(BytesIO(data))
         try:
             self.assertEqual(book["Summary"]["B4"].value, 0)
             self.assertEqual(book["Summary"]["C4"].value, 10)

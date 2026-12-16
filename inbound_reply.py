@@ -502,7 +502,8 @@ def _client_activity(source: ReplySource) -> dict[tuple[str, str], set[date | da
     return activity
 
 
-def match_client_touches(clients: ReplySource, touches: ReplySource, replies: ReplySource) -> ViberReplyReport:
+def match_client_touches(clients: ReplySource, touches: ReplySource, replies: ReplySource, *,
+                         monthly_activity: bool = False) -> ViberReplyReport:
     """Match outgoing calls and SMS replies to the deduplicated Client list."""
     touch_activity = _client_activity(touches)
     reply_activity = _client_activity(replies)
@@ -517,7 +518,7 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
         if row.account:
             keys.append(("account", row.account.casefold()))
         matched = any(key in reply_activity for key in keys)
-        touched = matched or any(key in touch_activity for key in keys)
+        touched = (monthly_activity and matched) or any(key in touch_activity for key in keys)
         if matched and clients.has_reply_dates and not row.undated_source:
             replied = any(matches_reply_time(row.reply_times, reply_activity[key], window_days=0)
                           for key in keys if key in reply_activity)

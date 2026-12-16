@@ -59,11 +59,13 @@ class SmsOutputTests(unittest.TestCase):
 
         with patch("inbound_reply_page.st.session_state", {}), \
                 patch("inbound_reply_page.st.warning") as warning, patch("inbound_reply_page.st.error") as error:
-            report = prepare_sms_report([calls, replies, email], [clients])
+            daily = prepare_sms_report([calls, replies, email], [clients])
+            report = prepare_sms_report([calls, replies, email], [clients], monthly_activity=True)
 
         error.assert_not_called()
         self.assertIn("Email file 1", warning.call_args.args[0])
         self.assertIn("insurance-email.csv", warning.call_args.args[0])
+        self.assertEqual([touched for _, touched in daily.client_touches], [True, False, False])
         self.assertEqual([touched for _, touched in report.client_touches], [True, True, False])
         self.assertEqual(report.totals.agent_replied, 0)
         row, = summary_rows("", date(2026, 11, 30), "", sms_report=report)

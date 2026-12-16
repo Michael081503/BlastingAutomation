@@ -50,8 +50,10 @@ class MultipleReplyUploadTests(unittest.TestCase):
         ])]
 
         with patch("inbound_reply_page.st.session_state", {}):
-            report = prepare_viber_report(agents, customers)
+            daily = prepare_viber_report(agents, customers)
+            report = prepare_viber_report(agents, customers, monthly_activity=True)
 
+        self.assertEqual(daily.totals.agent_replied, 0)
         self.assertEqual(len(report.message_logs.records), 4)
         self.assertEqual(len(report.campaign_replies.records), 5)
         self.assertEqual([(row.campaign, row.unique_people, row.agent_replied, row.awaiting_reply)
@@ -304,7 +306,7 @@ class AllChannelsPageTests(unittest.TestCase):
             finally:
                 book.close()
 
-    def test_viber_and_email_count_any_touch_and_email_confirms_timed_replies(self):
+    def test_switching_report_mode_rebuilds_both_the_page_and_excel_summary(self):
         from streamlit.testing.v1 import AppTest
 
         phone_headers = ("Phone", "Campaign", "Timestamp")
@@ -344,22 +346,33 @@ class AllChannelsPageTests(unittest.TestCase):
                 patch("streamlit.html") as html, \
                 patch("streamlit.download_button") as downloads:
             app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
-            self.assertFalse(app.exception)
-            self.assertFalse(app.error)
-            summary = next(call.args[0] for call in html.call_args_list if "AGENT WORKED" in call.args[0])
-            self.assertEqual(table_cells(summary)[0][12:], ["3", "100.00%", "4", "80.00%", "4", "80.00%"])
-            call = next(call for call in downloads.call_args_list
-                        if call.kwargs.get("key") == "inbound_reply_summary_download")
-            with BytesIO(call.kwargs["data"]()) as data:
-                book = load_workbook(data, data_only=True)
-                try:
-                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [3, 4, 4])
-                    self.assertEqual([book[name]["B2"].value for name in
-                                      ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, 1, 1])
-                    self.assertEqual(book["Viber Unreplied"]["D4"].value, "09191234567")
-                    self.assertEqual(book["Summary"]["M5"].value, 1)
-                finally:
-                    book.close()
+            self.assertEqual(app.radio(key="inbound_report_mode").value, "Daily replies")
+            for mode, worked, percentages, pending_viber in (
+                ("Daily replies", [2, 4, 2], ["66.67%", "80.00%", "40.00%"], 3),
+                ("Monthly activity", [3, 4, 4], ["100.00%", "80.00%", "80.00%"], 1),
+                ("Daily replies", [2, 4, 2], ["66.67%", "80.00%", "40.00%"], 3),
+            ):
+                with self.subTest(mode=mode):
+                    app.radio(key="inbound_report_mode").set_value(mode).run(timeout=20)
+                    self.assertFalse(app.exception)
+                    self.assertFalse(app.error)
+                    summary = next(call.args[0] for call in reversed(html.call_args_list) if "AGENT WORKED" in call.args[0])
+                    self.assertEqual(table_cells(summary)[0][12:], [value for count, percentage in zip(worked, percentages)
+                                                                  for value in (str(count), percentage)])
+                    call = next(call for call in reversed(downloads.call_args_list)
+                                if call.kwargs.get("key") == "inbound_reply_summary_download")
+                    with BytesIO(call.kwargs["data"]()) as data:
+                        book = load_workbook(data, data_only=True)
+                        try:
+                            self.assertEqual(book["Summary"]["A1"].value.startswith("MONTHLY ACTIVITY"),
+                                             mode == "Monthly activity")
+                            self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], worked)
+                            self.assertEqual([book[name]["B2"].value for name in
+                                              ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, pending_viber, 1])
+                            self.assertEqual(book["Viber Unreplied"]["D4"].value, "09191234567")
+                            self.assertEqual(book["Summary"]["M5"].value, 1)
+                        finally:
+                            book.close()
 
     def test_viber_export_message_types_identify_replies_across_upload_slots(self):
         from streamlit.testing.v1 import AppTest
