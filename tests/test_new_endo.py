@@ -195,6 +195,8 @@ class CombinedNewEndoTests(unittest.TestCase):
             ("ABESCAO", "ESCAÑO, ANTHON BUGAYONG", "ABESCAO"),
             ("  miureta  ", "URETA, MIKE H.", "MIURETA"),
             ("MVROYOL", "ROYOL, MARY LUZBHEL", "MVROYOL"),
+            ("DROMARES", "ROMARES, DANIELA JHANE", "DROMARES"),
+            ("  tevangelio  ", "EVANGELIO, TRISHA MAE", "TEVANGELIO"),
             ("UNLISTED-TAG", "", ""),
             ("UNKNOWN-CMS", "", ""),
             (None, "", ""),
