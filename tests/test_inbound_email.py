@@ -34,6 +34,22 @@ def make_report(dc_rows, history_rows):
 
 
 class EmailMatchingTests(unittest.TestCase):
+    def test_insurance_email_export_keeps_its_campaign_with_a_saved_lookup(self):
+        from inbound_campaign_lookup import apply_email_campaign_lookup, build_email_campaign_lookup
+
+        customers = read_email_source("insurance.csv", csv_bytes(("sender", "Campaign"), [
+            ("first@example.org", "MC16 LARK EMAIL SBC INSURANCE"),
+            ("second@example.org", "MC16 LARK EMAIL SBC INSURANCE"),
+        ]), kind="dc")
+        lookup = build_email_campaign_lookup([("regular.csv", b"Email,LEVEL\nfirst@example.org,6\n")])
+        history = read_email_source("agents.csv", csv_bytes(("email", "sent"), [("second@example.org", "Reply")]),
+                                    kind="history")
+        report = match_email_sources(apply_email_campaign_lookup(customers, lookup), history)
+
+        self.assertEqual([(row.campaign, row.unique_people, row.agent_replied) for row in report.campaigns],
+                         [("SBC Insurance", 2, 1)])
+        self.assertEqual(report.worked_by_campaign, {"sbc insurance": 1})
+
     def test_dc_population_deduplicates_sender_and_only_sent_history_marks_reply(self):
         report = make_report([
             ("01", " ANA@example.com ", "Respond Now", "B2", "Assigned Agent", "AI suggestion"),

@@ -13,7 +13,7 @@ from pathlib import Path
 from tempfile import NamedTemporaryFile
 from zipfile import BadZipFile, ZipFile
 
-from inbound_email import EmailSource, header_key, normalized_email
+from inbound_email import SBC_INSURANCE_EMAIL_CAMPAIGN, EmailSource, header_key, normalized_email
 from inbound_reply import (
     PL_RECOVERY_CAMPAIGN, SBC_BUCKET_CAMPAIGNS, SBLEGAL_CAMPAIGN, InboundReplyError, ReplyRecord, ReplySource,
     excluded_inbound_campaign,
@@ -414,8 +414,8 @@ def apply_email_campaign_lookup(source: EmailSource, lookup: EmailCampaignLookup
     while header in source.headers:
         header += " (lookup)"
     for row in source.records:
-        if row.campaign == PL_RECOVERY_CAMPAIGN:
-            campaigns = (PL_RECOVERY_CAMPAIGN,)
+        if row.campaign in (PL_RECOVERY_CAMPAIGN, SBC_INSURANCE_EMAIL_CAMPAIGN):
+            campaigns = (row.campaign,)
         else:
             campaigns = campaigns_by_email.get(row.email)
             if lookup is None and campaigns == ():

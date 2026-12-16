@@ -17,13 +17,15 @@ from email_validation import validated_email
 from inbound_reply import (
     CAMPAIGN_HEADER_ALIASES, SBLEGAL_CAMPAIGN, CampaignReplyCounts, InboundReplyError, build_reply_workbook, combine_reply_rows,
     excluded_inbound_campaign, inbound_campaign_label, inbound_csv_delimiter, matches_reply_time, normalized_campaign,
+    normalized_name,
     reply_date_column, reply_day, reply_timestamp, reply_xlsx_rows,
 )
 
 
-EMAIL_REPLY_VERSION = 18
+EMAIL_REPLY_VERSION = 19
 EMAIL_REPLY_WINDOW_DAYS = 2
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
+SBC_INSURANCE_EMAIL_CAMPAIGN = "SBC Insurance"
 
 
 def normalized_email(value: object) -> str:
@@ -190,6 +192,8 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
             excluded += 1
             continue
         campaign = inbound_campaign_label(campaign)
+        if kind == "dc" and " sbc insurance " in f" {normalized_name(campaign)} ":
+            campaign = SBC_INSURANCE_EMAIL_CAMPAIGN
         source_values = tuple(row)
         if kind == "dc" and not retain_duplicate_details:
             # Exports use the first row per sender and campaign. Later rows can

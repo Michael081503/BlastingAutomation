@@ -13,7 +13,7 @@ from time import sleep
 if "_REFRESH_LOCK" not in globals():
     _REFRESH_LOCK = RLock()
 STARTUP_RECOVERY_VERSION = 1
-STARTUP_INTERFACE_VERSION = 23
+STARTUP_INTERFACE_VERSION = 24
 _MAX_REFRESH_ATTEMPTS = 3
 
 
@@ -210,7 +210,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
                       "PTP_DESTINATIONS", "UNASSIGNED_DESTINATION", "AFTER_PTP_WEEK", "CONFLICTING_WORKBOOK_AGENT_CODES", "ptp_week_end"),
          ("automation", "autostat", "exports", "email_validation", "phone_validation", "folder_output", "inbound_reply")),
         ("pages.RECO_PTP", ("render_reco_ptp",), ("automation", "branding", "exports", "reco_ptp", "upload_state")),
-        ("inbound_email", ("EMAIL_REPLY_VERSION", "EMAIL_REPLY_WINDOW_DAYS", "EMAIL_CAMPAIGN_LOOKUP_VERSION", "read_email_source", "match_email_sources", "merge_email_sources", "build_email_unreplied_workbook", "EmailSource.unmatched_records", "EmailSource.workbook_placements", "EmailSource.sbf_rows_excluded", "EmailReplyReport.worked_by_campaign"), ("email_validation", "inbound_reply")),
+        ("inbound_email", ("EMAIL_REPLY_VERSION", "EMAIL_REPLY_WINDOW_DAYS", "EMAIL_CAMPAIGN_LOOKUP_VERSION", "SBC_INSURANCE_EMAIL_CAMPAIGN", "read_email_source", "match_email_sources", "merge_email_sources", "build_email_unreplied_workbook", "EmailSource.unmatched_records", "EmailSource.workbook_placements", "EmailSource.sbf_rows_excluded", "EmailReplyReport.worked_by_campaign"), ("email_validation", "inbound_reply")),
         ("inbound_campaign_lookup", ("EMAIL_CAMPAIGN_LOOKUP_VERSION", "PHONE_CAMPAIGN_LOOKUP_VERSION", "BUCKET_CAMPAIGN_LOOKUP_VERSION", "B4_PRIMARY_EMAIL_LOOKUP_VERSION", "LOOKUP_CAMPAIGN_LABELS_VERSION", "REGULAR_LEVEL_GROUPING_VERSION", "PL_RECOVERY_PRODUCT_LOOKUP_VERSION", "EmailCampaignLookup.with_fallback", "EmailCampaignLookup.area_phones", "EmailCampaignLookup.active_ticket_counts", "EmailCampaignLookup.bucket_active_ticket_counts", "read_email_campaign_source", "build_email_campaign_lookup", "apply_email_campaign_lookup", "apply_phone_campaign_lookup", "read_saved_campaign_lookup_files", "save_campaign_lookup_files"), ("inbound_email", "inbound_reply")),
         ("inbound_summary", ("INBOUND_SUMMARY_VERSION", "BLAST_PERCENTAGE_FORMULAS_VERSION", "OVERALL_BLAST_COVERAGE_VERSION", "overall_blast_row", "overall_blast_formula", "CUSTOMER_EMAIL_REPLY_LABELS_VERSION", "ALL_CHANNEL_REPLY_LABELS_VERSION", "CHANNEL_UNREPLIED_SHEETS_VERSION", "AGENT_REPLIED_SHEET_VERSION", "SOURCE_CAMPAIGN_LABELS_VERSION", "read_summary_totals", "report_heading", "summary_rows", "build_summary_workbook", "build_client_accounts_workbook", "build_unmatched_workbook", "fit_report_text", "percentage_formula"), ("inbound_reply", "inbound_email")),
         ("inbound_reply_page", ("INBOUND_REPLY_PAGE_VERSION", "VIBER_MATCHING_PAGE_VERSION", "EMAIL_MATCHING_PAGE_VERSION", "GROUPED_SUMMARY_OUTPUT_VERSION", "VISIBLE_WORKSPACE_SECTIONS_VERSION", "SMS_MATCHING_PAGE_VERSION", "AGENT_FIRST_UPLOADS_VERSION", "READABLE_SUMMARY_HEADERS_VERSION", "REPORT_SETTINGS_REMOVED_VERSION", "PL_RECOVERY_LOOKUP_VERSION", "EMAIL_CAMPAIGN_LOOKUP_VERSION", "PHONE_CAMPAIGN_LOOKUP_VERSION", "read_viber_uploads", "prepare_campaign_inputs", "render_campaign_lookup", "render_inbound_reply"), ("upload_state", "inbound_reply", "inbound_email", "inbound_campaign_lookup", "inbound_summary")),
