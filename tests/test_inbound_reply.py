@@ -329,8 +329,10 @@ class InboundReplyPageTests(unittest.TestCase):
                 self.name = name
 
         uploads = {
-            "inbound_reply_viber_1_upload": Upload("campaign-replies.csv", source_csv([], pending=True)),
-            "inbound_reply_viber_2_upload": Upload("message-logs.csv", source_csv([("Ana Cruz", "09171234567", "B2")])),
+            "inbound_reply_viber_1_upload": Upload("agent-replies.csv", source_csv([])),
+            "inbound_reply_viber_2_upload": Upload("customer-replies.csv", source_csv([
+                ("Ana Cruz", "09171234567", "B2"),
+            ], pending=True, message_type="Inbound Reply")),
         }
         with patch("branding.render_bank_branding", side_effect=render_clear_all_files), \
                 patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: uploads.get(kwargs["key"])), \
@@ -378,8 +380,10 @@ class InboundReplyPageTests(unittest.TestCase):
                 self.name = name
 
         uploads = {
-            "inbound_reply_viber_1_upload": Upload("campaign-replies.csv", source_csv([("Ben Santos", "09181234567", "B2")], pending=True, message_type="Inbound Reply")),
-            "inbound_reply_viber_2_upload": Upload("message-logs.csv", source_csv([("Ana Cruz", "09171234567", "B2")])),
+            "inbound_reply_viber_1_upload": Upload("agent-replies.csv", source_csv([("Ben Santos", "09181234567", "B2")])),
+            "inbound_reply_viber_2_upload": Upload("customer-replies.csv", source_csv([
+                ("Ana Cruz", "09171234567", "B2"),
+            ], pending=True, message_type="Inbound Reply")),
         }
         seen = []
         seen_labels = {}
@@ -408,19 +412,19 @@ class InboundReplyPageTests(unittest.TestCase):
             app.run(timeout=20)
             self.assertFalse(app.exception)
             self.assertNotEqual(app.session_state["inbound_reply_viber_result"]["signature"], cached["signature"])
-            uploads["inbound_reply_viber_1_upload"] = Upload("campaign-replies.csv", source_csv([
+            uploads["inbound_reply_viber_1_upload"] = Upload("agent-replies.csv", source_csv([
                 ("ANA CRUZ", "09191234567", "B2"),
-            ], pending=True, message_type="Inbound Reply"))
+            ]))
             app.run(timeout=20)
             self.assertFalse(app.exception)
             self.assertEqual([metric.value for metric in app.metric], ["1", "0", "1", "0"])
-            uploads["inbound_reply_viber_1_upload"] = Upload("campaign-replies.csv", source_csv([
+            uploads["inbound_reply_viber_1_upload"] = Upload("agent-replies.csv", source_csv([
                 ("Different Name", "+63 917 123 4567", "B2"),
-            ], pending=True, message_type="Inbound Reply"))
+            ]))
             app.run(timeout=20)
             self.assertFalse(app.exception)
             self.assertEqual([metric.value for metric in app.metric], ["1", "1", "0", "1"])
-            uploads["inbound_reply_viber_1_upload"] = Upload("campaign-replies.csv", b"Wrong,Headers\n1,2\n")
+            uploads["inbound_reply_viber_1_upload"] = Upload("agent-replies.csv", b"Wrong,Headers\n1,2\n")
             app.run(timeout=20)
             self.assertFalse(app.exception)
             self.assertTrue(app.error)
@@ -429,7 +433,7 @@ class InboundReplyPageTests(unittest.TestCase):
             del uploads["inbound_reply_viber_1_upload"]
             app.run(timeout=20)
             self.assertNotIn("inbound_reply_viber_result", app.session_state)
-            uploads["inbound_reply_viber_1_upload"] = Upload("campaign-replies.csv", source_csv([], pending=True, message_type="Inbound Reply"))
+            uploads["inbound_reply_viber_1_upload"] = Upload("agent-replies.csv", source_csv([]))
             app.run(timeout=20)
             self.assertIn("report", app.session_state["inbound_reply_viber_result"])
             app.button(key="clear_all_files").click().run(timeout=20)

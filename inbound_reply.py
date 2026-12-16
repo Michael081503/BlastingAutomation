@@ -17,7 +17,7 @@ from typing import Iterable
 
 VIBER_REPLY_VERSION = 17
 VIBER_REPLY_WINDOW_DAYS = 2
-VIBER_AGENT_TOUCH_VERSION = 1
+VIBER_AGENT_TOUCH_VERSION = 2
 SMS_CLIENT_TOUCH_VERSION = 4
 SMS_AGENT_WORKED_VERSION = 1
 CUSTOMER_REPLY_POPULATION_VERSION = 1
@@ -275,10 +275,12 @@ class ViberReplyReport:
     campaign_replies: ReplySource
     excluded_phone_rows: int = 0
     client_touches: tuple[tuple[ReplyRecord, bool], ...] | None = None
+    agent_activity_available: bool = True
 
     @property
     def totals(self) -> CampaignReplyCounts:
-        return _counts("All campaigns", self.people, self.agent_replied_source)
+        return _counts("All campaigns", self.people, self.agent_replied_source,
+                       agent_activity_available=self.agent_activity_available)
 
 
 def _header_positions(row: Iterable, *, require_campaign: bool = True) -> tuple[dict[str, int], str] | None:
@@ -406,8 +408,10 @@ def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = Tr
 
 
 def _counts(label: str, people: Iterable[MatchedPerson], replied_source: str,
-            campaign: str | None = None) -> CampaignReplyCounts:
+            campaign: str | None = None, *, agent_activity_available: bool = True) -> CampaignReplyCounts:
     people = tuple(people)
+    if not agent_activity_available:
+        return CampaignReplyCounts(label, len(people), None, None, None)
     replied = sum(any(person.is_replied(replied_source, key) for key in person.campaigns
                       if campaign is None or key == campaign) for person in people)
     matched = sum(all(person.source_rows(source, campaign) > 0 for source in SOURCE_NAMES) for person in people)
@@ -565,7 +569,8 @@ def matches_reply_time(customer_times, agent_times, *, window_days: int) -> bool
 
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,
                         agent_replied_source: str, match_mode: str,
-                        allow_later_replies: bool = True, match_timestamps: bool = True) -> ViberReplyReport:
+                        allow_later_replies: bool = True, match_timestamps: bool = True,
+                        agent_activity_available: bool = True) -> ViberReplyReport:
     """Count customer replies and match agent activity within each campaign."""
     if agent_replied_source not in SOURCE_NAMES or match_mode not in MATCH_MODES:
         raise InboundReplyError("Choose the agent-replied file and a person matching rule.")
@@ -622,15 +627,19 @@ def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource
         included = {key for person in people.values() for key in person.campaigns}
         campaign_labels = {key: label for key, label in campaign_labels.items() if key in included}
     campaigns = tuple(
-        _counts(label, (person for person in people.values() if key in person.campaigns), agent_replied_source, key)
+        _counts(label, (person for person in people.values() if key in person.campaigns), agent_replied_source, key,
+                agent_activity_available=agent_activity_available)
         for key, label in sorted(campaign_labels.items(), key=lambda item: item[1].casefold())
     )
     return ViberReplyReport(tuple(people.values()), campaigns, agent_replied_source, match_mode,
-                            message_logs, campaign_replies, excluded_phone_rows)
+                            message_logs, campaign_replies, excluded_phone_rows,
+                            agent_activity_available=agent_activity_available)
 
 
 def people_rows(report: ViberReplyReport) -> list[dict]:
     """Export one row per matched identity, retaining its name and campaigns."""
+    if not report.agent_activity_available:
+        return []
     rows = []
     for person in report.people:
         replied, pending = [], []
@@ -671,6 +680,8 @@ def replied_records(report: ViberReplyReport) -> tuple[ReplyRecord, ...]:
 
 
 def _account_reply_records(report: ViberReplyReport, *, replied: bool) -> tuple[ReplyRecord, ...]:
+    if not report.agent_activity_available:
+        return ()
     if report.client_touches is not None:
         return tuple(row for (row, _), person in zip(report.client_touches, report.people)
                      if person.is_replied(report.agent_replied_source, normalized_campaign(row.campaign)) == replied)
@@ -696,6 +707,8 @@ def _account_reply_records(report: ViberReplyReport, *, replied: bool) -> tuple[
 
 def build_unreplied_workbook(report: ViberReplyReport) -> bytes:
     """Export campaign counts followed by the corresponding source account details."""
+    if not report.agent_activity_available:
+        raise InboundReplyError("Upload Viber agent activity to prepare the unreplied report.")
     records = unreplied_records(report)
     source = report.message_logs if report.agent_replied_source == "campaign_replies" else report.campaign_replies
     source_headers = source.headers or ("Name", "Phone", "Bank Campaign", "Message Type")

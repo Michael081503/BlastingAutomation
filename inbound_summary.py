@@ -144,7 +144,9 @@ def summary_rows(campaign: str, report_date: date, sent_to_ops: str, viber_repor
                 reply_index, agent_index, percent_index = indexes
                 if counts is None:
                     if totals and channel != "email" and report is not None:
-                        cells[reply_index] = cells[agent_index] = cells[percent_index] = 0
+                        cells[reply_index] = 0
+                        if channel != "viber" or getattr(report, "agent_activity_available", True):
+                            cells[agent_index] = cells[percent_index] = 0
                     continue
                 cells[reply_index] = counts.unique_people
                 if channel == "email" and email_worked is not None:
@@ -513,6 +515,9 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
                                     ("EMAIL", "Email Unreplied", email_report)):
         details = workbook.create_sheet(title)
         status = "Processed" if report is not None else (channel_statuses or {}).get(channel, "Not uploaded")
+        if channel == "VIBER" and report is not None and not report.agent_activity_available:
+            status = "Incomplete: upload Viber agent activity in Viber file 1"
+            report = None
         if channel == "EMAIL" and report is not None:
             if not report.campaigns:
                 status = "No eligible Email replies"

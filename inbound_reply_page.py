@@ -146,12 +146,15 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_viber_result", None)
         try:
-            agents, customers = read_viber_uploads(agent_files, customer_files, monthly_activity=monthly_activity)
+            agents, customers = read_viber_uploads(agent_files, customer_files)
+            agent_activity_available = (any(normalized_phone(row.phone) for row in agents.records) if agents.records
+                                        else bool(agents.headers))
             if lookup is not None:
                 customers = apply_phone_campaign_lookup(customers, lookup)
                 agents = apply_phone_campaign_lookup(agents, lookup)
             report = match_viber_sources(customers, agents, agent_replied_source=VIBER_AGENT_REPLIED_SOURCE,
-                                         match_mode=VIBER_MATCH_MODE, match_timestamps=not monthly_activity)
+                                         match_mode=VIBER_MATCH_MODE, match_timestamps=not monthly_activity,
+                                         agent_activity_available=agent_activity_available)
             cached = {"signature": signature, "report": report}
         except InboundReplyError as error:
             cached = {"signature": signature, "error": str(error)}
@@ -299,14 +302,14 @@ def merge_phone_sources(sources: list[ReplySource]) -> ReplySource:
     )
 
 
-def read_viber_uploads(agent_files, customer_files, *, monthly_activity: bool = False) -> tuple[ReplySource, ReplySource]:
+def read_viber_uploads(agent_files, customer_files) -> tuple[ReplySource, ReplySource]:
     """Read Viber message logs and agent touch lists from the selected upload slots."""
     agents, customers = [], []
     for files, slot in ((customer_files, customers), (agent_files, agents)):
         for name, data in files:
             source = read_reply_source(name, data, require_campaign=False)
             headers = {normalized_name(header).replace(" ", "") for header in source.headers}
-            if "messagetype" not in headers or not headers.intersection({"messagecontent", "replycontent"}):
+            if "messagetype" not in headers:
                 slot.append(source)
                 continue
 
@@ -316,9 +319,7 @@ def read_viber_uploads(agent_files, customer_files, *, monthly_activity: bool = 
                 if message_type in by_type:
                     by_type[message_type].append(row)
             inbound_only = source.records and len(by_type["inbound reply"]) == len(source.records)
-            if monthly_activity and slot is agents and inbound_only:
-                # A worked list can contain the customer messages the agents touched.
-                agents.append(source)
+            if slot is agents and inbound_only:
                 continue
             for destination, records in ((agents, by_type["agent reply"]), (customers, by_type["inbound reply"])):
                 if records or destination is slot:
@@ -578,7 +579,7 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
     for column, label, value in zip(st.columns(4),
                                     ("Customer Viber replies", worked_label, "Awaiting agent reply", "Found in both reply sources"),
                                     (totals.unique_people, totals.agent_replied, totals.awaiting_reply, totals.matched_both_files)):
-        column.metric(label, f"{value:,}")
+        column.metric(label, display_cell(value, 10))
     st.caption(
         "Viber matches normalized phone numbers within each campaign. The totals above count each phone number "
         "once across all campaigns."
@@ -586,6 +587,8 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
     if report.message_logs.unmatched_addresses:
         st.caption(f"{report.message_logs.unmatched_addresses:,} Viber customer phone numbers without a campaign match "
                    f"are grouped under {SBLEGAL_CAMPAIGN}.")
+    if not report.agent_activity_available:
+        return
     st.subheader("Unreplied accounts by campaign")
     summary_rows = "".join(
         f"<tr><td>{escape(campaign.campaign)}</td><td>{campaign.awaiting_reply:,}</td></tr>"
@@ -620,8 +623,8 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
             f"{totals.unique_people:,} unique customer phone numbers."
         )
         if monthly_activity:
-            st.caption("Viber file 1 accepts agent replies and touch lists, including lists labeled Inbound Reply. "
-                       "Agent Worked counts each customer once per campaign across uploaded dates.")
+            st.caption("Agent Worked counts each customer once per campaign when the uploads contain an agent reply "
+                       "or a verified agent touch on any date.")
         else:
             st.caption("Agent replies match the same phone number and campaign at or after a customer message "
                        f"on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} calendar days.")
@@ -674,7 +677,7 @@ def render_inbound_reply() -> None:
                         help_text = ("Email History with sent agent replies." if number == 1 else
                                      "DC Checking supplies Email Reply counts from all receiving mailboxes, matched by sender.")
                     elif channel == "VIBER":
-                        agent_help = ("Upload Viber agent replies or an agent touch list." if monthly_activity else
+                        agent_help = ("Upload Viber Agent Reply logs or a verified agent touch list." if monthly_activity else
                                       "Upload Viber Agent Reply logs.")
                         help_text = (agent_help if number == 1 else
                                      "Campaign replies export containing Inbound Reply rows from customers.")
@@ -760,6 +763,9 @@ def render_inbound_reply() -> None:
     with output_area:
         st.html(build_report_html(campaign, report_date, sent_to_ops, viber_report, email_report, campaign_totals, sms_report,
                                   source_campaigns=source_campaigns, monthly_activity=monthly_activity))
+        if viber_report is not None and not viber_report.agent_activity_available:
+            st.warning("Viber Agent Worked is unavailable. Upload Viber Agent Reply records or a verified agent touch list "
+                       "in Viber file 1.")
         if email_report is not None and not has_email_replies:
             dc = email_report.dc
             reason = (f" The SBF filter excluded {dc.sbf_rows_excluded:,} rows." if dc.sbf_rows_excluded else "")

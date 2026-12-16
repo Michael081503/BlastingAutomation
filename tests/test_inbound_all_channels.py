@@ -29,13 +29,13 @@ class Upload(BytesIO):
 
 
 class MultipleReplyUploadTests(unittest.TestCase):
-    def test_viber_counts_inbound_only_agent_touch_list_across_upload_dates(self):
+    def test_viber_monthly_counts_agent_replies_across_uploaded_dates(self):
         from inbound_reply_page import prepare_viber_report
 
         headers = ("Phone", "Bank Campaign", "Timestamp", "Message Type", "Reply Content")
 
-        def upload(name, rows):
-            return Upload(name, csv_bytes(headers, [(*row, "Inbound Reply", "Example message") for row in rows]))
+        def upload(name, rows, message_type="Inbound Reply"):
+            return Upload(name, csv_bytes(headers, [(*row, message_type, "Example message") for row in rows]))
 
         customers = [
             upload("customer-first.csv", [("09171234567", "A", "2026-11-12"), ("09181234567", "A", "2026-11-04")]),
@@ -47,7 +47,7 @@ class MultipleReplyUploadTests(unittest.TestCase):
             ("09181234567", "A", "2026-11-24"),
             ("09191234567", "B", "2026-11-28"),
             ("09201234567", "A", "2026-11-28"),
-        ])]
+        ], message_type="Agent Reply")]
 
         with patch("inbound_reply_page.st.session_state", {}):
             daily = prepare_viber_report(agents, customers)
@@ -58,6 +58,41 @@ class MultipleReplyUploadTests(unittest.TestCase):
         self.assertEqual(len(report.campaign_replies.records), 5)
         self.assertEqual([(row.campaign, row.unique_people, row.agent_replied, row.awaiting_reply)
                           for row in report.campaigns], [("A", 3, 2, 1)])
+
+    def test_viber_inbound_copies_leave_agent_worked_unavailable(self):
+        from streamlit.testing.v1 import AppTest
+
+        headers = ("Message ID", "Phone", "Bank Campaign", "Timestamp", "Message Type")
+        first = ("C1", "09171234567", "A", "2026-11-12", "Inbound Reply")
+        second = ("C2", "09181234567", "A", "2026-11-22", "Inbound Reply")
+        uploads = {
+            "inbound_reply_viber_1_upload": [Upload("agents.csv", csv_bytes(headers, [first, second]))],
+            "inbound_reply_viber_2_upload": [Upload("clients1.csv", csv_bytes(headers, [first])),
+                                             Upload("clients2.csv", csv_bytes(headers, [second]))],
+        }
+        lookup = build_email_campaign_lookup([("regular.csv", b"Phone,LEVEL\n09171234567,1\n")])
+        with patch("branding.render_bank_branding"), \
+                patch("inbound_reply_page.render_campaign_lookup", return_value=lookup), \
+                patch("streamlit.file_uploader", side_effect=lambda label, **kw: uploads.get(kw["key"])), \
+                patch("streamlit.download_button") as downloads:
+            app = AppTest.from_file(str(ROOT / "pages" / "INBOUND_REPLY.py")).run(timeout=20)
+            app.radio(key="inbound_report_mode").set_value("Monthly activity").run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Viber Agent Worked is unavailable" in note.value for note in app.warning))
+            report = app.session_state["inbound_reply_viber_result"]["report"]
+            self.assertEqual((report.totals.unique_people, report.totals.agent_replied), (2, None))
+            call = next(call for call in reversed(downloads.call_args_list)
+                        if call.kwargs.get("key") == "inbound_reply_summary_download")
+            book = load_workbook(BytesIO(call.kwargs["data"]()), data_only=True)
+            try:
+                self.assertEqual(book["Summary"]["K4"].value, 2)
+                self.assertIsNone(book["Summary"]["Q4"].value)
+                self.assertIsNone(book["Summary"]["Q5"].value)
+                self.assertIn("Incomplete", book["Viber Unreplied"]["B1"].value)
+                self.assertIsNone(book["Viber Unreplied"]["B2"].value)
+                self.assertEqual(len(tuple(book["Agent Replied"].values)), 1)
+            finally:
+                book.close()
 
     def test_all_channels_combine_agent_and_customer_files(self):
         from streamlit.testing.v1 import AppTest
