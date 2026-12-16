@@ -304,7 +304,7 @@ class AllChannelsPageTests(unittest.TestCase):
             finally:
                 book.close()
 
-    def test_viber_counts_any_touch_and_email_keeps_its_reply_window_on_page_and_in_excel(self):
+    def test_viber_and_email_count_any_touch_and_email_confirms_timed_replies(self):
         from streamlit.testing.v1 import AppTest
 
         phone_headers = ("Phone", "Campaign", "Timestamp")
@@ -336,7 +336,7 @@ class AllChannelsPageTests(unittest.TestCase):
         uploads["inbound_reply_email_1_upload"] = Upload("history.csv", csv_bytes(("email", "sent", "Date"), [
             ("ana@example.com", "Agent reply", "2026-11-24 10:00"),
             ("ben@example.com", "Later reply", "2026-11-25 08:00"),
-            ("cara@example.com", "", "2026-11-24 15:00"),
+            ("cara@example.com", "Earlier sent email", "2026-11-10 15:00"),
         ]))
         with patch("branding.render_bank_branding"), \
                 patch("inbound_reply_page.SAVED_CAMPAIGN_LOOKUP_PATH", ROOT / "tests" / "missing-lookup.zip"), \
@@ -347,13 +347,13 @@ class AllChannelsPageTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertFalse(app.error)
             summary = next(call.args[0] for call in html.call_args_list if "AGENT WORKED" in call.args[0])
-            self.assertEqual(table_cells(summary)[0][12:], ["2", "66.67%", "4", "80.00%", "4", "80.00%"])
+            self.assertEqual(table_cells(summary)[0][12:], ["3", "100.00%", "4", "80.00%", "4", "80.00%"])
             call = next(call for call in downloads.call_args_list
                         if call.kwargs.get("key") == "inbound_reply_summary_download")
             with BytesIO(call.kwargs["data"]()) as data:
                 book = load_workbook(data, data_only=True)
                 try:
-                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [2, 4, 4])
+                    self.assertEqual([book["Summary"][f"{column}4"].value for column in "MOQ"], [3, 4, 4])
                     self.assertEqual([book[name]["B2"].value for name in
                                       ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, 1, 1])
                     self.assertEqual(book["Viber Unreplied"]["D4"].value, "09191234567")

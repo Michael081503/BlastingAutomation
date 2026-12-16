@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import csv
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from io import BytesIO, StringIO
@@ -21,7 +21,7 @@ from inbound_reply import (
 )
 
 
-EMAIL_REPLY_VERSION = 17
+EMAIL_REPLY_VERSION = 18
 EMAIL_REPLY_WINDOW_DAYS = 2
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 
@@ -86,6 +86,13 @@ class EmailReplyReport:
 
     def is_replied(self, record: EmailRecord) -> bool:
         return (normalized_campaign(record.campaign), record.email) in self.replied_accounts
+
+    @property
+    def worked_by_campaign(self) -> Counter[str] | None:
+        if self.history is None:
+            return None
+        sent_addresses = {row.email for row in self.history.records if row.sent}
+        return Counter(normalized_campaign(row.campaign) for row in self.accounts if row.email in sent_addresses)
 
     @property
     def history_only_addresses(self) -> int | None:
@@ -250,7 +257,12 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
         if kind == "dc" and not require_campaign and with_campaign:
             candidates = with_campaign
         if len(candidates) != 1:
-            raise InboundReplyError(f"{filename}: expected one matching data worksheet for this Email upload.")
+                expected = "sender" if kind == "dc" else "email and sent"
+                if kind == "dc" and require_campaign:
+                    expected += " and Campaign"
+                raise InboundReplyError(
+                    f"{filename}: expected one matching data worksheet with {expected} columns for this Email upload."
+                )
         sheet = candidates[0]
         return _read_rows(reply_xlsx_rows(sheet), filename, kind, sheet.title,
                           require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)

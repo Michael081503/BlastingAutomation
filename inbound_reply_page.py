@@ -511,7 +511,8 @@ def render_email_details(report: EmailReplyReport, report_date: date) -> None:
         placement_source +
         "UNIQUE RESULT — EMAIL REPLY counts customer accounts that replied by email, regardless of receiving mailbox "
         "or assigned agent. Repeated replies count once per customer email address within each campaign. "
-        "A matching Email History row with a nonblank sent value confirms the agent's reply."
+        "Agent Worked counts addresses with at least one sent Email History entry on any uploaded date. "
+        "Confirmed replies use the timing rules below."
     )
     if report.dc.corrected_dc_columns:
         st.caption("Some DC Checking exports store customer addresses in Label and received dates in Status. "
@@ -762,8 +763,8 @@ def render_inbound_reply() -> None:
         )
         st.caption(
             "For Email, SMS and Viber, UNIQUE RESULT counts customer accounts that replied, regardless of receiving inbox "
-            "or assigned agent. AGENT WORKED counts a matched reply for Email and at least one logged touch on any "
-            "uploaded date for SMS and Viber. Each account counts once per channel and campaign."
+            "or assigned agent. AGENT WORKED counts at least one logged agent touch on any uploaded date. "
+            "Each account counts once per channel and campaign."
         )
         if source_campaigns or any(report is not None for _, _, report in channels):
             st.download_button(

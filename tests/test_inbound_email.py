@@ -50,6 +50,7 @@ class EmailMatchingTests(unittest.TestCase):
         self.assertEqual(report.totals.agent_replied, 1)
         self.assertEqual(report.totals.awaiting_reply, 2)
         self.assertEqual(report.totals.matched_both_files, 2)
+        self.assertEqual(report.worked_by_campaign, {"b2": 1})
         self.assertEqual(report.history_only_addresses, 1)
         self.assertEqual(len(report.campaigns), 1)
         self.assertAlmostEqual(report.campaigns[0].agent_percent, 1 / 3)
@@ -101,6 +102,7 @@ class EmailMatchingTests(unittest.TestCase):
         ])]), kind="history")
 
         report = match_email_sources(customers, history)
+        self.assertEqual(report.worked_by_campaign, {"b2": 5})
         self.assertEqual({row.email for row in report.accounts if report.is_replied(row)}, {
             "overnight@example.com", "second-day@example.com", "date-only@example.com",
         })

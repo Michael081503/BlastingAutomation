@@ -118,6 +118,7 @@ def summary_rows(campaign: str, report_date: date, sent_to_ops: str, viber_repor
                   email_report=None, campaign_totals: dict | None = None, sms_report=None,
                   *, source_campaigns=()) -> list[list]:
     campaign_totals = merge_campaign_totals(report_date, campaign_totals)
+    email_worked = getattr(email_report, "worked_by_campaign", None)
     sms_touches = None if sms_report is None or sms_report.client_touches is None else Counter(
         normalized_campaign(record.campaign) for record, touched in sms_report.client_touches if touched
     )
@@ -138,7 +139,9 @@ def summary_rows(campaign: str, report_date: date, sent_to_ops: str, viber_repor
                         cells[reply_index] = cells[agent_index] = cells[percent_index] = 0
                     continue
                 cells[reply_index] = counts.unique_people
-                if channel == "sms" and sms_touches is not None:
+                if channel == "email" and email_worked is not None:
+                    worked = email_worked[normalized_campaign(counts.campaign)]
+                elif channel == "sms" and sms_touches is not None:
                     worked = sms_touches[normalized_campaign(counts.campaign)]
                 elif channel == "email" or (channel == "viber" and getattr(report, "match_mode", "phone") == "phone"):
                     worked = counts.agent_replied
@@ -412,7 +415,7 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
             "Repeated replies count once per phone number within each campaign. "
             "Contacts found only in the agent-replies file are excluded.", "INBOUND REPLY")
     for channel, count_column, percent_column, definition in (
-        ("EMAIL", "M", "N", "Unique customers with a matched sent email."),
+        ("EMAIL", "M", "N", "Unique customers with at least one sent Email History entry on any uploaded date."),
         ("SMS", "O", "P", "Unique customers with at least one logged agent call or SMS reply on any uploaded date."),
         ("VIBER", "Q", "R", "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date."),
     ):
