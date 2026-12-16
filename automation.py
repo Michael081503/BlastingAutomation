@@ -61,7 +61,7 @@ ASSIGNMENT_SCHEME_VERSION = 1
 NEW_ENDO_SOURCE_VERSION = 1
 TAG_TO_CHCODE_VERSION = 1
 PRODUCT_NORMALIZATION_VERSION = 1
-WORKBOOK_READER_VERSION = 1
+WORKBOOK_READER_VERSION = 3
 SOURCE_SHEET_SELECTION_VERSION = 1
 OB_SORT_VERSION = 1
 RECO_DOCLASS_WRITER_VERSION = 1
@@ -394,6 +394,11 @@ def _identifier(value: Any, number_format: str) -> str | None:
     return str(value).strip()
 
 
+def _formula_has_no_saved_value(formula_cell, cached_cell) -> bool:
+    # openpyxl reads Excel's empty string result as None with the raw type 'str'.
+    return formula_cell.data_type == "f" and cached_cell.value is None and cached_cell.data_type != "str"
+
+
 def read_source(
     data: bytes, sheet_name: str, header_row: int, *, allow_missing: bool = False,
     source_columns: dict[str, int | None] | None = None,
@@ -431,7 +436,7 @@ def read_source(
             for target, column in positions.items():
                 original, cell = source_row[column], value_row[column]
                 value = cell.value
-                if original.data_type == "f" and value is None:
+                if _formula_has_no_saved_value(original, cell):
                     raise AutomationError(
                         f'{sheet_name}, row {row_number}, {target}: a formula has no saved value. '
                         "Open the source in Excel, recalculate and save it, then upload it again."

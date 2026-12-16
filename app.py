@@ -551,14 +551,21 @@ def render_workbook_page() -> None:
         files = result["files"]
         zip_format = "Excel" if excel_output else "CSV"
         zip_contents = ".xlsx workbooks" if excel_output else ".csv files"
+        zip_stem = Path(result["zip_filename"]).stem
         workflow = "NEW ENDO" if result["new_endo"] else "GEO" if result["geo"] else "RECO"
         with download_area:
             st.download_button(
                 f"Download {workflow} {zip_format} ZIP ({zip_contents})",
                 partial(build_excel_zip, files) if excel_output else partial(build_csv_zip, files, protect_identifiers=result["protect_csv_identifiers"]),
-                f"{Path(result['zip_filename']).stem}_{zip_format}.zip",
+                f"{zip_stem}_{zip_format}.zip",
                 mime="application/zip", type="primary", on_click="ignore", key="excel_zip" if excel_output else "csv_zip",
             )
+            if not excel_output:
+                st.download_button(
+                    "Download Excel ZIP for XLOOKUP", partial(build_excel_zip, files), f"{zip_stem}_Excel.zip",
+                    mime="application/zip", on_click="ignore", key="excel_zip",
+                    help="Keeps account and card numbers as exact text for lookup formulas.",
+                )
 
     with autostat_panel:
         render_geo_autostat(

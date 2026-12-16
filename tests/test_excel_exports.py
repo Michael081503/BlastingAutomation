@@ -130,19 +130,40 @@ class ExcelExportTests(unittest.TestCase):
         # A real source workbook exercises the page's normal preparation flow.
         workbook = Workbook()
         workbook.active.title = "NEGATIVE"
-        workbook.active.append(["cardnumber", "email", "OB", "level", "endo date"])
-        workbook.active.append(["5156041234567897", "first@example.com", 1000, 1, datetime(2026, 10, 30, 13, 14, 15)])
+        workbook.active.append(["ACCOUNT NUMBER / LONG PN #", "CARD NUMBER / SHORT PN #",
+                                "EMAIL ADDRESS", "OB", "Level", "Assignment Date"])
+        workbook.active.append(["0012345678901234", "5156041234567897", "first@example.com",
+                                1000, 1, datetime(2026, 10, 30, 13, 14, 15)])
         output = BytesIO()
         workbook.save(output)
         workbook.close()
         upload = BytesIO(output.getvalue())
         upload.name = "accounts.xlsx"
+        contact_sheet, = inspect_contact_source(output.getvalue(), ".xlsx")
+        self.assertTrue(contact_sheet.ready)
+        self.assertEqual(contact_sheet.account_column, 1)
         root = Path(__file__).resolve().parents[1]
         with patch("streamlit.file_uploader", side_effect=lambda label, **kw: upload if kw.get("key") == "source_upload" else None), \
                 patch("exports.build_excel_zip", wraps=build_excel_zip) as zip_builder, \
                 patch("exports.build_export_excel", wraps=build_export_excel) as excel_builder, \
                 patch("streamlit.download_button") as download:
             app = AppTest.from_file(str(root / "app.py")).run(timeout=20)
+            self.assertEqual(app.selectbox(key="campaign_output_format").value, "CSV (.csv)")
+            self.assertTrue(any(call.kwargs.get("key") == "csv_zip" for call in download.call_args_list))
+            lookup_zip = next(call for call in download.call_args_list if call.kwargs.get("key") == "excel_zip")
+            self.assertEqual(lookup_zip.args[0], "Download Excel ZIP for XLOOKUP")
+            zip_builder.assert_not_called()
+            with ZipFile(BytesIO(lookup_zip.args[1]())) as archive:
+                email_file = next(name for name in archive.namelist() if name.endswith("_Email.xlsx"))
+                with_archive = load_workbook(BytesIO(archive.read(email_file)))
+                try:
+                    cells = dict(zip(next(with_archive.active.values), with_archive.active[2]))
+                    for field, identifier in (("primary_key", "0012345678901234"), ("Terms", "5156041234567897")):
+                        self.assertEqual((cells[field].value, cells[field].data_type), (identifier, "s"))
+                finally:
+                    with_archive.close()
+            zip_builder.reset_mock()
+            excel_builder.reset_mock()
             app.selectbox(key="campaign_output_format").set_value("Excel (.xlsx)").run(timeout=20)
             download.reset_mock()
             app.run(timeout=20)

@@ -999,6 +999,30 @@ class FolderOutputTests(unittest.TestCase):
 
 
 class AppTests(unittest.TestCase):
+    def test_saved_blank_xlookup_keeps_the_other_contact(self):
+        source = source_file([
+            sample_row(debtor_email='=_xlfn.XLOOKUP(C2,M2:M3,N2:N3,"")'),
+        ], other_sheet=False)
+        output = BytesIO()
+        with ZipFile(BytesIO(source)) as original, ZipFile(output, "w") as cached:
+            for name in original.namelist():
+                data = original.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    # Excel stores an empty formula result as a string-typed empty value.
+                    data = data.replace(b'<c r="A2"><f>', b'<c r="A2" t="str"><f>')
+                cached.writestr(name, data)
+
+        upload = FakeUpload("reallocation.xlsx", output.getvalue())
+        with patch("streamlit.file_uploader", side_effect=lambda label, **kwargs: upload if kwargs.get("key") == "source_upload" else None):
+            app = AppTest.from_file(str(APP_PATH)).run(timeout=20)
+        self.assertFalse(app.exception)
+        self.assertFalse(app.error)
+        result = app.session_state["result"]
+        self.assertEqual({file.channel: file.count for file in result["files"]}, {"email": 0, "viber": 1})
+        bundle = app.session_state["geo_autostat_result"]["bundle"]
+        self.assertEqual([file.count for file in bundle.files], [0, 1])
+        self.assertEqual(bundle.summary[0]["Source error rows skipped"], 0)
+
     def test_partial_upload_maps_available_values_with_csv_and_excel_templates(self):
         headers = ['debtor_email', 'OLD I.C', 'Account no.', 'financing/Card no.', 'Name']
         upload = FakeUpload('partial.xlsx', source_file(headers=headers))
@@ -1210,7 +1234,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(app.main.dataframe[-1].value.loc[0, "AREA"], "Region 3")
             self.assertEqual(app.main.dataframe[-1].value.loc[0, "doclass"], "SBC GEO R3")
             app.radio[0].set_value("All accounts in one group").run(timeout=20)
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
             app.run(timeout=20)
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.error), 0)
@@ -1236,7 +1260,7 @@ class AppTests(unittest.TestCase):
             ):
                 with self.subTest(output_format=output_format):
                     app.selectbox(key="csv_file_type").set_value(output_format).run(timeout=20)
-                    self.assertEqual(len(app.get("download_button")), 7)
+                    self.assertEqual(len(app.get("download_button")), 8)
                     app.run(timeout=20)
                     self.assertEqual(len(app.exception), 0)
                     self.assertEqual(len(app.error), 0)
@@ -1307,7 +1331,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.error), 0)
             self.assertEqual(app.session_state["result"]["count"], 1)
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
             files = app.session_state["result"]["files"]
             self.assertTrue(all(file.filename.endswith(".csv") for file in files))
             rows = list(csv.DictReader(StringIO(files[0].data.decode("utf-8-sig"))))
@@ -1321,7 +1345,7 @@ class AppTests(unittest.TestCase):
             app.run(timeout=20)
             self.assertEqual(app.main.dataframe[-1].value.iloc[0]["FullName"], "Next person")
             self.assertEqual(len(app.success), 1)
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
 
     def test_uploaded_csv_template_and_optional_missing_phone_header(self):
         upload = FakeUpload("source.xlsx", source_file())
@@ -1351,7 +1375,7 @@ class AppTests(unittest.TestCase):
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(len(app.error), 0)
             self.assertEqual([file.count for file in app.session_state['result']['files']], [1, 0])
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
 
     def test_uploaded_excel_template_produces_csv_in_both_export_modes(self):
         upload = FakeUpload("source.xlsx", source_file([
@@ -1451,14 +1475,14 @@ class AppTests(unittest.TestCase):
             self.assertEqual(preview.loc[0, "Monthly"], first_agent[0])
             self.assertEqual(app.session_state["result"]["no_contact_rows"], 2)
             self.assertEqual(app.metric[2].value, "2")
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
             app.main.selectbox[-1].select(OUTPUT_FILENAMES["blank_other_products"] + "_Email.csv").run(timeout=20)
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(app.session_state["result"]["count"], 7)
             app.radio[0].set_value("All accounts in one group").run(timeout=20)
             self.assertFalse(app.session_state["result"]["grouped"])
             self.assertEqual(len(app.success), 1)
-            self.assertEqual(len(app.get("download_button")), 7)
+            self.assertEqual(len(app.get("download_button")), 8)
 
     def test_default_headers_refresh_cached_template_and_remain_in_empty_channel(self):
         upload = FakeUpload("source.xlsx", source_file([

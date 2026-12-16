@@ -16,7 +16,7 @@ from openpyxl import Workbook, load_workbook
 from openpyxl.utils.exceptions import InvalidFileException
 
 from automation import (
-    AutomationError, SOURCE_ID_HEADERS, _encode_csv, _identifier, normalize_header, ob_sort_key,
+    AutomationError, SOURCE_ID_HEADERS, _encode_csv, _formula_has_no_saved_value, _identifier, normalize_header, ob_sort_key,
     source_column_positions, uses_campaign_headers, write_text_csv_sheet,
 )
 from email_validation import validated_email
@@ -25,7 +25,7 @@ from export_config import AUTOSTAT_BEL_FILENAMES
 from exports import export_filename
 
 
-AUTOSTAT_VERSION = 18
+AUTOSTAT_VERSION = 19
 # Retain legacy markers so already-loaded startup helpers remain compatible.
 AUTOSTAT_24_HOUR_TIME_VERSION = 1
 AUTOSTAT_SLASH_DATE_VERSION = 1
@@ -54,8 +54,9 @@ EMAIL_HEADERS = (
 )
 VIBER_HEADERS = ("Time", "Account No.", "Status", "Remark", "Remark By")
 ACCOUNT_ALIASES = (
-    PREFERRED_ACCOUNT_HEADER, "financing/Card no.", "Contract Number", "primary_key", "Account No.", "Account Key", "account", "account number", "account #",
-    "acct no", "acct number", "accountno", "account id",
+    PREFERRED_ACCOUNT_HEADER, "financing/Card no.", "CARD NUMBER / SHORT PN #", "Contract Number",
+    "primary_key", "Account No.", "Account Key", "account", "account number", "account #",
+    "acct no", "acct number", "accountno", "account id", "ACCOUNT NUMBER / LONG PN #",
 )
 MIXED_ALIASES = {"emailnumber", "emailphone", "contact", "contacts", "contactdetails"}
 
@@ -279,7 +280,7 @@ def _read_rows(
             for index in columns:
                 cell = values[index]
                 error = None
-                if formulas[index].data_type == "f" and cell.value is None:
+                if _formula_has_no_saved_value(formulas[index], cell):
                     error = (
                         f"{source.name} / {sheet.name}, row {number}: a formula has no saved value. "
                         "Recalculate and save the source in Excel before uploading again."
