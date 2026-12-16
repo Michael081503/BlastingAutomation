@@ -423,7 +423,7 @@ class StartupTests(unittest.TestCase):
             import app
 
             legacy_refresh.assert_not_called()
-            assert app_startup.STARTUP_INTERFACE_VERSION == 25
+            assert app_startup.STARTUP_INTERFACE_VERSION == 26
             assert app.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert exports.NEW_ENDO_OUTPUT_FILENAMES is export_config.NEW_ENDO_OUTPUT_FILENAMES
             assert app.NEW_ENDO_AGENT_CODES is export_config.NEW_ENDO_AGENT_CODES
@@ -725,7 +725,7 @@ class StartupTests(unittest.TestCase):
             source = autostat.SourceSelection('accounts.csv', data, autostat.inspect_contact_source(data, '.csv')[0])
             bundle = autostat_page.build_autostat_exports([source], timestamp=None)
             assert [row['Account No.'] for row in bundle.files[0].preview] == ['5156041234567897', '000123']
-            assert autostat_page.AUTOSTAT_VERSION == 18
+            assert autostat_page.AUTOSTAT_VERSION == 19
             assert refresh_application_modules() == set()
         """)
 
@@ -748,7 +748,7 @@ class StartupTests(unittest.TestCase):
             bundle = b2_autostat.build_b2_autostat_exports([b2_autostat.B2ActivitySource(source)], timestamp=None)
             assert [row['Account No.'] for row in bundle.files[0].preview] == ['0001', '0003']
             assert bundle.summary[0]['Source error rows skipped'] == 1
-            assert autostat.AUTOSTAT_VERSION == 18
+            assert autostat.AUTOSTAT_VERSION == 19
             assert autostat_page.build_autostat_exports is autostat.build_autostat_exports
             assert refresh_application_modules() == set()
         """)
@@ -838,7 +838,7 @@ class StartupTests(unittest.TestCase):
             assert [file.filename for file in bundle.files] == ['AUTOSTAT_Email.csv', 'AUTOSTAT_Viber.csv']
             assert [file.count for file in bundle.files] == [2, 2]
             assert len(bundle.summary) == 2
-            assert autostat.AUTOSTAT_VERSION == 18
+            assert autostat.AUTOSTAT_VERSION == 19
             assert autostat_page.AUTOSTAT_PAGE_VERSION == 14
             assert refresh_application_modules() == set()
         """)
@@ -1037,7 +1037,7 @@ class StartupTests(unittest.TestCase):
             del b2_matching.build_b2_exports
             import app
             assert app.MAPPING_VERSION == 15
-            assert automation.WORKBOOK_READER_VERSION == 1
+            assert automation.WORKBOOK_READER_VERSION == 3
             assert b2_page.build_b2_exports is b2_matching.build_b2_exports
             assert export_config.AUTOSTAT_B2_FILENAMES['CARDS'] == 'NEGATIVE B2 - CARDS'
             assert autostat.AutomationError is automation.AutomationError

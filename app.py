@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 25:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 26:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
@@ -32,7 +32,7 @@ from exports import (
     RECO_DOCLASS_VERSION, GEO_FIXED_AGENTS_VERSION, GEO_AGENT_AVAILABILITY_VERSION,
     SOURCE_CMS_TAGGING_VERSION, SOURCE_MEMBERSHIP_VERSION, new_endo_cms_assignment,
     source_account_counts, validate_source_exports,
-    NEW_ENDO_COMBINED_OUTPUT_VERSION, NEW_ENDO_GROUP_LABELS, build_new_endo_exports,
+    NEW_ENDO_COMBINED_OUTPUT_VERSION, NEW_ENDO_GROUP_LABELS, build_new_endo_exports, split_new_endo_areas,
     build_excel_zip, build_export_excel,
     build_geo_exports, build_negative_exports, build_sheet_exports,
 )
@@ -344,6 +344,7 @@ def render_workbook_page() -> None:
         source_tagged = cms_tagged or "cms_tagging" in source_info.available_fields
         tagged_mapped = None
         new_endo = False
+        placement_records, regional_records = [], []
         if source_tagged and can_prepare:
             mapped_signature = (source_digest, source_sheet, source_header, MAPPING_VERSION,
                                 tuple(source_columns.items()) if source_columns is not None else None)
@@ -360,10 +361,9 @@ def render_workbook_page() -> None:
                     st.error(str(exc))
                     return
             tagged_mapped = cached_mapping["mapped"]
-            new_endo = not any(record.get("AREA") is not None and str(record["AREA"]).strip()
-                               for record in tagged_mapped.records)
-            if new_endo:
-                geo = False
+            placement_records, regional_records = split_new_endo_areas(tagged_mapped.records)
+            new_endo = bool(placement_records) or not regional_records
+            geo = bool(regional_records)
         else:
             st.session_state.pop("new_endo_source_cache", None)
         assignment_date, agents = None, None
@@ -411,7 +411,7 @@ def render_workbook_page() -> None:
                          "Separate Area and Christmas Amnesty groups" if geo else
                          "Separate RECO placement groups" if assignment_scheme or source_tagged else "Separate Christmas Amnesty groups")
         if new_endo:
-            grouped_label = "Separate NEW ENDO placement groups"
+            grouped_label = "Separate NEW ENDO and GEO groups" if geo else "Separate NEW ENDO placement groups"
             assignment_panel.caption("NEW ENDO keeps email and phone together in one file per placement, such as NEW ENDO L6.csv.")
         grouping_fields = {"ChristmasAmnesty": "Christmas Amnesty", "product": "product"}
         if assignment_scheme or source_tagged:
@@ -475,8 +475,10 @@ def render_workbook_page() -> None:
                 export_result = {}
                 if mapped.records:
                     if new_endo:
-                        bundle = build_new_endo_exports(template_bytes, mapped.records, template_sheet,
-                                                        template_header, template_extension, encoding=encoding)
+                        bundle = build_new_endo_exports(
+                            template_bytes, placement_records, template_sheet, template_header, template_extension,
+                            encoding=encoding, regional_records=regional_records, source_sheet=source_sheet,
+                        )
                     elif grouped:
                         builder = build_geo_exports if geo else build_negative_exports
                         bundle = builder(
@@ -589,9 +591,13 @@ def render_workbook_page() -> None:
             return
         files = result["files"]
         counts = result["group_counts"]
-        labels = (NEW_ENDO_GROUP_LABELS if result["new_endo"] else
-                  (GEO_GROUP_LABELS if result["geo"] else GROUP_LABELS) if result["grouped"] else {"all": source_sheet})
-        review_keys = {"cards_review"} if result["new_endo"] else GEO_REVIEW_GROUP_KEYS if result["geo"] else REVIEW_GROUP_KEYS
+        labels = GEO_GROUP_LABELS if result["geo"] else GROUP_LABELS
+        review_keys = GEO_REVIEW_GROUP_KEYS if result["geo"] else REVIEW_GROUP_KEYS
+        if result["new_endo"]:
+            labels = {**NEW_ENDO_GROUP_LABELS, **GEO_GROUP_LABELS} if result["geo"] else NEW_ENDO_GROUP_LABELS
+            review_keys = {"cards_review", *(GEO_REVIEW_GROUP_KEYS if result["geo"] else ())}
+        if not result["grouped"]:
+            labels = {"all": source_sheet}
         by_channel = {(file.group_key, file.channel): file for file in files}
         combined = {file.group_key: file for file in files if file.channel == "combined"}
         st.dataframe(pd.DataFrame([

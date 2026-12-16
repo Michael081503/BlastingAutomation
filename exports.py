@@ -81,7 +81,13 @@ GEO_AGENT_AVAILABILITY_VERSION = 1
 RECO_DOCLASS_VERSION = 1
 SOURCE_MEMBERSHIP_VERSION = 1
 SOURCE_CMS_TAGGING_VERSION = 6
-NEW_ENDO_COMBINED_OUTPUT_VERSION = 1
+NEW_ENDO_COMBINED_OUTPUT_VERSION = 2
+NEW_ENDO_LEVEL_AREAS = frozenset({
+    "ncr", "nationalcapitalregion", "ncrnationalcapitalregion", "nationalcapitalregionncr",
+    "metromanila", "ncrmetromanila", "metromanilancr",
+    "other", "others", "otherarea", "otherareas", "otherregion", "otherregions",
+    "ncrotherregion", "ncrotherregions",
+})
 NEW_ENDO_GROUP_LABELS = {
     "cards_level_1": "NEW ENDO / CARDS / Level 1",
     "cards_level_6": "NEW ENDO / CARDS / Level 6",
@@ -542,11 +548,27 @@ def build_negative_exports(
     )
 
 
+def split_new_endo_areas(
+    records: list[dict[str, Any]],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Use placement for NCR and other-region labels in source-tagged accounts."""
+    placement_records, regional_records = [], []
+    for record in records:
+        if normalize_header(record.get("AREA")) in NEW_ENDO_LEVEL_AREAS:
+            placement_records.append(record)
+        else:
+            regional_records.append(record)
+    if all(not str(record.get("AREA") or "").strip() for record in regional_records):
+        return records, []
+    return placement_records, regional_records
+
+
 def build_new_endo_exports(
     template: bytes, records: list[dict[str, Any]], sheet_name: str, header_row: int,
     template_extension: str = ".xlsx", *, encoding: str = "cp1252",
+    regional_records: list[dict[str, Any]] | None = None, source_sheet: str = "NEGATIVE",
 ) -> ExportBundle:
-    """Write one source-tagged file per placement, retaining both contact methods."""
+    """Write one file per placement and include GEO files for regional accounts."""
     template = _csv_export_template(template, sheet_name, header_row, template_extension)
     headers = csv_template_headers(template)
     positions = template_column_positions(headers)
@@ -594,8 +616,16 @@ def build_new_endo_exports(
             missing_emails=sum(not record["email"] for record in rows), headers=headers, preview=rows[:100],
             records=rows, doclass=doclass, protect_csv_phone=False,
         ))
-    return _bundle(files, {key: len(rows) for key, rows in groups.items()}, "NEW ENDO.zip",
-                   sum(not has_contact_details(record) for record in records))
+    counts = {key: len(rows) for key, rows in groups.items()}
+    excluded = sum(not has_contact_details(record) for record in records)
+    if regional_records:
+        regional_bundle = build_geo_exports(
+            template, regional_records, "", 1, ".csv", encoding=encoding, source_sheet=source_sheet,
+        )
+        files.extend(regional_bundle.files)
+        counts.update(regional_bundle.counts)
+        excluded += regional_bundle.no_contact_rows_skipped
+    return _bundle(files, counts, "NEW ENDO.zip", excluded)
 
 
 def build_geo_exports(

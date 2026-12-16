@@ -185,6 +185,50 @@ class NewEndoMappingTests(unittest.TestCase):
 
 
 class CombinedNewEndoTests(unittest.TestCase):
+    def test_ncr_and_other_regions_use_level_with_or_without_geo_rows(self):
+        level_cases = [
+            ("0001", " N.C.R. ", "Level 1", "cards_level_1"),
+            ("0002", "Other-Regions", "Level 6", "cards_level_6"),
+            ("0003", "Metro Manila", "Level 6", "cards_level_6"),
+            ("0004", "NCR / Other Region", "Level 1", "cards_level_1"),
+            ("0005", "National Capital Region", "Unknown", "cards_review"),
+        ]
+        geo_cases = [
+            ("0006", "Mindanao", "Level 6", "mindanao_blank_cards"),
+            ("0007", "Region 3", "Level 1", "r3_blank_cards"),
+        ]
+        for include_geo in (False, True):
+            with self.subTest(include_geo=include_geo):
+                cases = [*level_cases, *geo_cases] if include_geo else level_cases
+                book = Workbook()
+                book.active.append(["Account Code", "Product", "Level", "Region", "CMS Taggings", "Email", "Phone"])
+                for account, area, level, _ in cases:
+                    book.active.append([account, "CARDS", level, area, "DROMARES", "sample@example.com", "09171234567"])
+                output = BytesIO()
+                book.save(output)
+                book.close()
+                with patch("streamlit.file_uploader", side_effect=lambda label, **kwargs:
+                           Upload(output.getvalue()) if kwargs["key"] == "source_upload" else None):
+                    app = AppTest.from_file(str(ROOT / "app.py")).run(timeout=20)
+                self.assertFalse(app.exception)
+                self.assertFalse(app.error)
+                result = app.session_state["result"]
+                self.assertTrue(result["new_endo"])
+                self.assertEqual(result["geo"], include_geo)
+                self.assertEqual(result["count"], len(cases))
+                expected = {account: (area, group) for account, area, _, group in cases}
+                seen = set()
+                with ZipFile(BytesIO(result["zip_data"])) as archive:
+                    self.assertEqual(archive.namelist(), [file.filename for file in result["files"]])
+                    for file in result["files"]:
+                        for row in csv_rows(file):
+                            self.assertEqual((row["AREA"], file.group_key), expected[row["primary_key"]])
+                            self.assertEqual((row["CHCode"], row["Monthly"]), ("DROMARES", "ROMARES, DANIELA JHANE"))
+                            if file.channel == "combined":
+                                self.assertTrue(row["email"] and row["phone"])
+                            seen.add(row["primary_key"])
+                self.assertEqual(seen, set(expected))
+
     def test_private_cms_aliases_match_a_known_code(self):
         aliases = '{"example-private-tag": "JBARUA"}'
         with patch.dict(os.environ, {"BLASTING_NEW_ENDO_CMS_ALIASES": aliases}):

@@ -13,7 +13,7 @@ from time import sleep
 if "_REFRESH_LOCK" not in globals():
     _REFRESH_LOCK = RLock()
 STARTUP_RECOVERY_VERSION = 1
-STARTUP_INTERFACE_VERSION = 25
+STARTUP_INTERFACE_VERSION = 26
 _MAX_REFRESH_ATTEMPTS = 3
 
 
@@ -150,7 +150,7 @@ def _refresh_application_modules(refreshed: set[str]) -> set[str]:
             "RECO_DOCLASS_VERSION", "reco_doclass", "ExportFile.__dataclass_fields__.doclass",
             "SOURCE_MEMBERSHIP_VERSION", "source_account_counts", "validate_source_exports",
             "SOURCE_CMS_TAGGING_VERSION", "new_endo_cms_assignment",
-            "NEW_ENDO_COMBINED_OUTPUT_VERSION", "NEW_ENDO_GROUP_LABELS", "build_new_endo_exports",
+            "NEW_ENDO_COMBINED_OUTPUT_VERSION", "NEW_ENDO_GROUP_LABELS", "build_new_endo_exports", "split_new_endo_areas",
             "ExportFile.__dataclass_fields__.protect_csv_phone",
         ), ("email_validation", "export_config", "automation", "agent_cycle")),
         ("folder_output", ("save_files_to_folder", "FOLDER_OUTPUT_VERSION"), ("automation", "exports")),
