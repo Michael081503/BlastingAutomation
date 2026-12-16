@@ -38,7 +38,8 @@ LOOKUP_STATUSES = (
 )
 IDENTIFIER_FIELDS = {"primary_key", "cardnumber"}
 PTP_DATE_HEADERS = {"ptpdate", "promisedate", "promisedpaymentdate", "promisetopaydate"}
-PTP_OUTPUT_VERSION = 12
+PTP_REMARKS_BY_HEADERS = {"remarkby", "remarksby"}
+PTP_OUTPUT_VERSION = 13
 PTP_PAST_DUE = "BP"
 PTP_FOLLOW_UP = "FFUP"
 MISSING_PTP_DATE = "Missing or invalid PTP Date"
@@ -105,14 +106,18 @@ def _find_columns(sheet, *, database: bool) -> tuple[int, dict[str, int]] | None
                         columns["cms_tagging"] = tag_columns[0]
                 return number, columns
         else:
+            headers = [normalize_header(value) for value in row]
             workbook_tag = next(
-                (index for index, value in enumerate(row) if normalize_header(value) == "cmstaggings"),
+                (index for index, header in enumerate(headers) if header == "cmstaggings"),
                 columns.get("cms_tagging", columns.get("cms")),
             )
             if workbook_tag is not None:
                 columns["cms_tagging"] = workbook_tag
+            remarks_by = next((index for index, header in enumerate(headers) if header in PTP_REMARKS_BY_HEADERS), None)
+            if remarks_by is not None:
+                columns["remarks_by"] = remarks_by
             return number, {field: position for field, position in columns.items()
-                            if field in IDENTIFIER_FIELDS or field in {"product", "cms_tagging"}}
+                            if field in IDENTIFIER_FIELDS or field in {"product", "cms_tagging", "remarks_by"}}
     return None
 
 
@@ -372,7 +377,7 @@ def _write_sheet(sheet, saved_values, by_account, by_card, today: date, *, inclu
                 counts[AFTER_PTP_WEEK] += 1
                 status = AFTER_PTP_WEEK
             else:
-                source_tag = _cell_text(saved_row, columns, "cms_tagging")
+                source_tag = _cell_text(saved_row, columns, "cms_tagging") or _cell_text(saved_row, columns, "remarks_by")
                 record = _campaign_record(matches, source_ids, source_product, source_tag)
                 if source_tag and not record["cms_agent_name"]:
                     counts[UNMATCHED_CMS_TAG] += 1

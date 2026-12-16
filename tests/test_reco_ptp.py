@@ -241,6 +241,39 @@ class PTPCampaignRoutingTests(unittest.TestCase):
             }, expected)
         self.assertEqual(result.summary[0][UNMATCHED_CMS_TAG], 0)
 
+    def test_uses_remarks_by_as_workbook_cms_tagging(self):
+        today = date(2026, 12, 16)
+        headers = ("account", "placement", "Area", "email", "phone_1", "CHCode")
+        geo = workbook_bytes(("OVERALL", headers, [
+            (account, "Level 1", "R3", f"{account}@example.com", "09171234567", "KTONGCO")
+            for account in ("001", "002", "003", "004")
+        ]))
+        reco = workbook_bytes(("OVERALL", headers, [("005", "Level 6", None, None, None, None)]))
+        source = workbook_bytes(
+            ("PTP", ("account", "ptp_date", "remark_by"), [("001", today, "JJERGUIZA")]),
+            ("PAID", ("account", "REMARKS BY", "CMS Taggings"), [
+                ("002", "SPMADRID", None),
+                ("003", "JJERGUIZA", "APMAMARIL"),
+                ("004", " ", None),
+            ]),
+        )
+
+        result = prepare_ptp_outputs(source, ("PTP", "PAID"), geo, reco, today=today)
+
+        expected = {
+            "001": ("JJERGUIZA", "ERGUIZA, JOHN JOSHUA JIMENEZ"),
+            "002": ("FRBALBIRAN", "BALBIRAN, FAMELA FAYE ROSALES"),
+            "003": ("APMAMARIL", "MAMARIL, ANDREA PABLO"),
+            "004": ("KTONGCO", None),
+        }
+        for channel in ("email", "viber"):
+            with self.subTest(channel=channel):
+                assignments = {
+                    row["primary_key"]: (row["Terms"], row["Monthly"])
+                    for file in result.files if file.channel == channel for row in file.records
+                }
+                self.assertEqual(assignments, expected)
+
     def test_workbook_tags_take_priority_then_use_lookup_tags_or_assign_agents_in_both_formats(self):
         today = date(2026, 12, 9)
         headers = ("account", "card_no", "placement", "Area", "email", "phone_1")

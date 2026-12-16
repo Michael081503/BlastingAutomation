@@ -150,7 +150,7 @@ def render_reco_ptp(inputs=None) -> None:
             "Both put the source PTP date in OB and the product in Promo."
         )
         st.caption(
-            "CHCode uses the workbook’s CMS Taggings first. Monthly shows the matching agent name. "
+            "CHCode uses the workbook’s CMS Taggings or Remarks By. Monthly shows the matching agent name. "
             "Rows without a workbook tag use the database tag or the GEO and RECO agent rosters."
         )
         output_format = st.selectbox("Output files", ("CSV (.csv)", "Excel (.xlsx)"), key="reco_ptp_output_format")
