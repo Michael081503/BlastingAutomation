@@ -19,6 +19,7 @@ VIBER_REPLY_VERSION = 17
 VIBER_REPLY_WINDOW_DAYS = 2
 VIBER_AGENT_TOUCH_VERSION = 1
 SMS_CLIENT_TOUCH_VERSION = 4
+SMS_AGENT_WORKED_VERSION = 1
 CUSTOMER_REPLY_POPULATION_VERSION = 1
 SBF_CAMPAIGN_EXCLUSION_VERSION = 1
 CAMPAIGN_COLUMN_ALIASES_VERSION = 1
@@ -515,8 +516,8 @@ def match_client_touches(clients: ReplySource, touches: ReplySource, replies: Re
                 if candidate and client_phones[candidate] == 1]
         if row.account:
             keys.append(("account", row.account.casefold()))
-        touched = any(key in touch_activity for key in keys)
         matched = any(key in reply_activity for key in keys)
+        touched = matched or any(key in touch_activity for key in keys)
         if matched and clients.has_reply_dates and not row.undated_source:
             replied = any(matches_reply_time(row.reply_times, reply_activity[key], window_days=0)
                           for key in keys if key in reply_activity)

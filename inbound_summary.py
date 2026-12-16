@@ -413,7 +413,7 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
             "Contacts found only in the agent-replies file are excluded.", "INBOUND REPLY")
     for channel, count_column, percent_column, definition in (
         ("EMAIL", "M", "N", "Unique customers with a matched sent email."),
-        ("SMS", "O", "P", "Unique customers in the agent-reply upload, or clients with a logged touch in Agent Touch reports."),
+        ("SMS", "O", "P", "Unique customers with at least one logged agent call or SMS reply on any uploaded date."),
         ("VIBER", "Q", "R", "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date."),
     ):
         sheet[f"{count_column}3"].comment = Comment(definition, "INBOUND REPLY")

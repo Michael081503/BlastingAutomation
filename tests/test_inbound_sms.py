@@ -29,6 +29,46 @@ def sms_files():
 
 
 class SmsOutputTests(unittest.TestCase):
+    def test_sms_agent_worked_counts_calls_or_replies_on_any_date(self):
+        from inbound_reply_page import prepare_sms_report
+        from inbound_summary import summary_rows
+
+        class Upload(BytesIO):
+            def __init__(self, name, data):
+                super().__init__(data)
+                self.name = name
+
+        clients = Upload("clients.csv", csv_bytes(
+            ("Received Date / Time", "Debtor Name", "Client", "Account No.", "Phone Number"), [
+                ("2026-11-20", "One", "SBC Cards B2", "0001", "09171234567"),
+                ("2026-11-20", "Two", "SBC Cards B2", "0002", "09181234567"),
+                ("2026-11-20", "Three", "SBC Cards B2", "0003", "09191234567"),
+            ],
+        ))
+        calls = Upload("calls.csv", csv_bytes(
+            ("Call Type", "Client", "Account", "Contact Number", "Date"), [
+                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-01"),
+                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-02"),
+            ],
+        ))
+        replies = Upload("replies.csv", csv_bytes(("Phone", "Account No.", "Timestamp"), [
+            ("09171234567", "0001", "2026-11-09"),
+            ("09181234567", "0002", "2026-11-29"),
+        ]))
+        email = Upload("insurance-email.csv", csv_bytes(("email", "sent"), [("example@example.com", "Reply")]))
+
+        with patch("inbound_reply_page.st.session_state", {}), \
+                patch("inbound_reply_page.st.warning") as warning, patch("inbound_reply_page.st.error") as error:
+            report = prepare_sms_report([calls, replies, email], [clients])
+
+        error.assert_not_called()
+        self.assertIn("Email file 1", warning.call_args.args[0])
+        self.assertIn("insurance-email.csv", warning.call_args.args[0])
+        self.assertEqual([touched for _, touched in report.client_touches], [True, True, False])
+        self.assertEqual(report.totals.agent_replied, 0)
+        row, = summary_rows("", date(2026, 11, 30), "", sms_report=report)
+        self.assertEqual((row[9], row[14]), (3, 2))
+
     def test_client_and_agent_touch_workbooks_keep_one_client_row_per_account(self):
         from openpyxl import load_workbook
         from streamlit.testing.v1 import AppTest

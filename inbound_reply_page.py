@@ -12,7 +12,7 @@ import streamlit as st
 
 from inbound_reply import (
     VIBER_REPLY_VERSION, VIBER_AGENT_TOUCH_VERSION, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
-    INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION,
+    INBOUND_CSV_DELIMITER_VERSION, SMS_AGENT_WORKED_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
     build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
     match_client_touches, match_viber_sources, matches_reply_time, normalized_name, normalized_phone, people_rows,
@@ -337,6 +337,24 @@ def read_phone_customers(files, *, sms=False, has_agent_touches=False) -> ReplyS
     return customers
 
 
+def read_sms_agent_uploads(files) -> tuple[list[ReplySource], list[str]]:
+    sources, email_history_files = [], []
+    for name, content in files:
+        try:
+            source = read_reply_source(name, content, require_campaign=False)
+        except InboundReplyError as sms_error:
+            try:
+                read_email_source(name, content, kind="history")
+            except InboundReplyError:
+                raise sms_error from None
+            email_history_files.append(name)
+            continue
+        if source.layout == "client":
+            raise InboundReplyError(f"{source.filename}: upload Client workbooks in SMS file 2.")
+        sources.append(source)
+    return sources, email_history_files
+
+
 def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLookup | None = None) -> ViberReplyReport | None:
     """Build the SMS reply report or the Client and Agent Touch report."""
     if not agent_uploads or not customer_uploads:
@@ -344,17 +362,19 @@ def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLoo
         return None
     agent_files, customer_files = upload_contents(agent_uploads), upload_contents(customer_uploads)
     signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, SMS_MATCHING_PAGE_VERSION,
-                 VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION, PHONE_CAMPAIGN_LOOKUP_VERSION,
+                 VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION, SMS_AGENT_WORKED_VERSION,
+                 PHONE_CAMPAIGN_LOOKUP_VERSION,
                  upload_signature(agent_files), upload_signature(customer_files),
                  lookup.signature if lookup is not None else None)
     cached = st.session_state.get("inbound_reply_sms_result")
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_sms_result", None)
         try:
-            agent_sources = [read_reply_source(name, content, require_campaign=False) for name, content in agent_files]
-            for source in agent_sources:
-                if source.layout == "client":
-                    raise InboundReplyError(f"{source.filename}: upload Client workbooks in SMS file 2.")
+            agent_sources, email_history_files = read_sms_agent_uploads(agent_files)
+            if not agent_sources:
+                raise InboundReplyError(
+                    f"Upload {', '.join(email_history_files)} in Email file 1 and add an agent touch or reply file to SMS file 1."
+                )
             touch_sources = [source for source in agent_sources if source.layout == "agent_touch"]
             accounts = read_phone_customers(customer_files, sms=True, has_agent_touches=bool(touch_sources))
             replied = merge_phone_sources([source for source in agent_sources if source.layout != "agent_touch"])
@@ -368,13 +388,15 @@ def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLoo
                     replied = apply_phone_campaign_lookup(replied, lookup)
                 report = match_viber_sources(accounts, replied, agent_replied_source="campaign_replies",
                                              match_mode="phone", allow_later_replies=False)
-            cached = {"signature": signature, "report": report}
+            cached = {"signature": signature, "report": report, "email_history_files": email_history_files}
         except InboundReplyError as error:
             cached = {"signature": signature, "error": str(error)}
         st.session_state["inbound_reply_sms_result"] = cached
     if "error" in cached:
         st.error(cached["error"])
         return None
+    if email_history_files := cached["email_history_files"]:
+        st.warning(f"Upload {', '.join(email_history_files)} in Email file 1. The SMS report uses the SMS files.")
     return cached["report"]
 
 
@@ -442,7 +464,7 @@ def render_sms_details(report: ViberReplyReport, report_date: date) -> None:
                                         clients_touched, unique_touches)):
             column.metric(label, f"{count:,}")
         st.caption(f"Removed {report.message_logs.duplicate_rows:,} duplicate Client rows. "
-                   "Agent Touch files record calls. Upload SMS agent replies to confirm replies to these clients.")
+                   "Agent Worked counts each client with at least one logged call or SMS reply on any uploaded date.")
         if report.message_logs.lookup_applied:
             st.caption("The report keeps Client campaign labels and checks placements against database phone numbers.")
         else:
@@ -740,8 +762,8 @@ def render_inbound_reply() -> None:
         )
         st.caption(
             "For Email, SMS and Viber, UNIQUE RESULT counts customer accounts that replied, regardless of receiving inbox "
-            "or assigned agent. AGENT WORKED counts accounts with a matched agent reply. In SMS Agent Touch reports, "
-            "it counts clients with a logged touch. Each account counts once per channel and campaign."
+            "or assigned agent. AGENT WORKED counts a matched reply for Email and at least one logged touch on any "
+            "uploaded date for SMS and Viber. Each account counts once per channel and campaign."
         )
         if source_campaigns or any(report is not None for _, _, report in channels):
             st.download_button(
