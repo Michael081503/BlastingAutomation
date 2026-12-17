@@ -70,10 +70,10 @@ class SmsOutputTests(unittest.TestCase):
         self.assertIn("insurance-email.csv", warning.call_args.args[0])
         self.assertEqual([touched for _, touched in daily.client_touches], [True, False, True])
         self.assertEqual([(client.name, touched) for client, touched in report.client_touches],
-                         [("One", True), ("Two", True), ("Three", False)])
+                         [("One", True), ("Two", True), ("Three", True)])
         self.assertEqual(report.totals.agent_replied, 0)
         row, = summary_rows("", date(2026, 11, 30), "", sms_report=report, monthly_activity=True)
-        self.assertEqual((row[9], row[14]), (3, 2))
+        self.assertEqual((row[9], row[14]), (3, 3))
 
     def test_client_and_agent_touch_workbooks_keep_one_client_row_per_account(self):
         from openpyxl import load_workbook

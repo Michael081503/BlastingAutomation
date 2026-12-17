@@ -12,10 +12,10 @@ import streamlit as st
 
 from inbound_reply import (
     VIBER_REPLY_VERSION, VIBER_REPLY_WINDOW_DAYS, VIBER_AGENT_TOUCH_VERSION, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
-    MONTHLY_AGENT_ALIASES,
+    MONTHLY_VIBER_CUSTOMER_CREATORS,
     INBOUND_CSV_DELIMITER_VERSION, SMS_AGENT_WORKED_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
-    build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts, filter_monthly_agent_activity,
+    build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts, filter_monthly_viber_customers,
     match_client_touches, match_viber_sources, matches_reply_time, normalized_name, normalized_phone, people_rows,
     read_reply_source,
 )
@@ -35,13 +35,13 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 42
+INBOUND_REPLY_PAGE_VERSION = 43
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
-VIBER_MATCHING_PAGE_VERSION = 6
-EMAIL_MATCHING_PAGE_VERSION = 1
+VIBER_MATCHING_PAGE_VERSION = 7
+EMAIL_MATCHING_PAGE_VERSION = 2
 GROUPED_SUMMARY_OUTPUT_VERSION = 1
 VISIBLE_WORKSPACE_SECTIONS_VERSION = 1
-SMS_MATCHING_PAGE_VERSION = 1
+SMS_MATCHING_PAGE_VERSION = 2
 AGENT_FIRST_UPLOADS_VERSION = 1
 READABLE_SUMMARY_HEADERS_VERSION = 1
 REPORT_SETTINGS_REMOVED_VERSION = 1
@@ -246,7 +246,7 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
     history_signature, dc_signature = upload_signature(history_files), upload_signature(dc_files)
     customer_signature = (PL_RECOVERY_LOOKUP_VERSION, EMAIL_REPLY_VERSION, dc_signature, report_month,
                           lookup.signature if lookup is not None else None)
-    signature = (customer_signature, history_signature)
+    signature = (EMAIL_MATCHING_PAGE_VERSION, customer_signature, history_signature)
     cached = st.session_state.get(cache_key, {})
     if cached.get("signature") != signature:
         customers = cached.get("customers", {})
@@ -271,11 +271,10 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
                     for name, digest in history_signature:
                         if digest in dc_digests:
                             raise InboundReplyError(f"{name}: this Email History file is identical to a DC Checking upload.")
-                    sources = [read_email_source(name, data, kind="history", report_month=report_month)
-                               for name, data in history_files]
-                    if report_month is not None:
-                        sources = [filter_monthly_agent_activity(source) for source in sources]
-                    history = merge_email_sources(sources)
+                    history = merge_email_sources([
+                        read_email_source(name, data, kind="history", report_month=report_month)
+                        for name, data in history_files
+                    ])
                 except InboundReplyError as error:
                     cached["error"] = str(error)
             cached["report"] = match_email_sources(customers["source"], history)
@@ -337,11 +336,7 @@ def read_viber_uploads(agent_files, customer_files, *, report_month: date | None
                     destination.append(replace(source, records=tuple(records),
                                                excluded_rows=source.excluded_rows if destination is slot else 0))
     if monthly:
-        for sources in (agents, customers):
-            sources[:] = [
-                filter_monthly_agent_activity(source, author_headers=("createdby",), require_author=True)
-                for source in sources
-            ]
+        customers = [filter_monthly_viber_customers(source) for source in customers]
     return merge_phone_sources(agents), merge_phone_sources(customers)
 
 
@@ -372,7 +367,7 @@ def read_sms_agent_uploads(files, *, report_month: date | None = None) -> tuple[
             continue
         if source.layout == "client":
             raise InboundReplyError(f"{source.filename}: upload Client workbooks in SMS file 2.")
-        sources.append(filter_monthly_agent_activity(source) if report_month is not None else source)
+        sources.append(source)
     return sources, email_history_files
 
 
@@ -680,7 +675,7 @@ def render_inbound_reply() -> None:
         st.subheader("Upload files")
         monthly_activity = st.radio(
             "Report mode", ("Daily replies", "Monthly activity"), horizontal=True, key="inbound_report_mode",
-            help="Monthly activity counts clients who replied and had at least one agent touch in the report month.",
+            help="Monthly activity counts clients who replied and had at least one touch by any agent in the report month.",
         ) == "Monthly activity"
         st.caption("Select one or more files in each upload field. File 1 is for agent replies or SMS Agent Touch. "
                    "File 2 is for customer replies or SMS Client workbooks.")
@@ -688,7 +683,7 @@ def render_inbound_reply() -> None:
             with column:
                 st.markdown(f"**{channel}**")
                 if channel == "VIBER" and monthly_activity:
-                    st.caption(f"Monthly Viber uses {' or '.join(MONTHLY_AGENT_ALIASES)} in Created By.")
+                    st.caption(f"Monthly Viber customer replies use {' or '.join(MONTHLY_VIBER_CUSTOMER_CREATORS)} in Created By.")
                 for number in (1, 2):
                     role = "Agent replies" if number == 1 else "Customer replies"
                     label = f"{channel} file {number} — {role}"
@@ -804,7 +799,7 @@ def render_inbound_reply() -> None:
         st.caption(
             "UNIQUE RESULT counts each replying customer once per channel and campaign. "
             + (f"For {report_date:%B %Y}, Agent Worked counts each client once per channel and campaign after a dated "
-               f"customer reply and at least one dated touch by {' or '.join(MONTHLY_AGENT_ALIASES)} in that Manila "
+               "customer reply and at least one dated touch by any agent in that Manila "
                "calendar month. Either can happen first."
                if monthly_activity else "Daily Agent Worked uses the channel's reply or touch rules.")
         )

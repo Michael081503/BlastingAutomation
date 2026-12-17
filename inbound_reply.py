@@ -15,14 +15,10 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 20
+VIBER_REPLY_VERSION = 21
 VIBER_REPLY_WINDOW_DAYS = 2
 VIBER_AGENT_TOUCH_VERSION = 2
-MONTHLY_AGENT_ALIASES = ("MBURGOS", "Shawn Michael Burgos")
-ACTIVITY_AUTHOR_HEADERS = (
-    "createdby", "remarksby", "remarkby", "sentby", "calledby", "loggedby", "author",
-    "agentcode", "agentusername", "agentname", "agent", "agentlark", "person", "username",
-)
+MONTHLY_VIBER_CUSTOMER_CREATORS = ("MBURGOS", "Shawn Michael Burgos")
 SMS_CLIENT_TOUCH_VERSION = 4
 SMS_AGENT_WORKED_VERSION = 1
 CUSTOMER_REPLY_POPULATION_VERSION = 1
@@ -585,22 +581,22 @@ def matches_reply_time(customer_times, agent_times, *, window_days: int) -> bool
     return False
 
 
-def filter_monthly_agent_activity(source, *, author_headers=ACTIVITY_AUTHOR_HEADERS, require_author=False):
-    """Apply the agent scope before combining uploads with different headers."""
-    headers = [normalized_name(header).replace(" ", "") for header in source.headers]
-    available = [header for header in author_headers if header in headers]
-    columns = [headers.index(header) for header in available if headers.count(header) == 1]
-    if not columns:
-        return replace(source, records=()) if require_author or available else source
-
-    aliases = {normalized_name(alias) for alias in MONTHLY_AGENT_ALIASES}
-    records = []
-    for row in source.records:
-        author_values = (row.source_values[index] for index in columns if index < len(row.source_values))
-        author = next((name for value in author_values if (name := normalized_name(str(value or "")))), "")
-        if author in aliases:
-            records.append(row)
-    return replace(source, records=tuple(records))
+def filter_monthly_viber_customers(source: ReplySource) -> ReplySource:
+    """Scope customer replies by Created By before merging the Viber files."""
+    creator_columns = [
+        index for index, header in enumerate(source.headers)
+        if normalized_name(header).replace(" ", "") == "createdby"
+    ]
+    if len(creator_columns) != 1:
+        return replace(source, records=())
+    column, = creator_columns
+    creators = {normalized_name(name) for name in MONTHLY_VIBER_CUSTOMER_CREATORS}
+    records = tuple(
+        row for row in source.records
+        if column < len(row.source_values)
+        and normalized_name(str(row.source_values[column] or "")) in creators
+    )
+    return replace(source, records=records)
 
 
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,

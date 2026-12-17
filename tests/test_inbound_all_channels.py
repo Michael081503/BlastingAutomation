@@ -119,25 +119,31 @@ class MultipleReplyUploadTests(unittest.TestCase):
             finally:
                 book.close()
 
-    def test_viber_monthly_agent_rows_require_a_matching_creator(self):
+    def test_viber_monthly_agent_rows_count_with_any_creator_or_no_creator_column(self):
         from inbound_reply_page import prepare_viber_report
 
         headers = ("Phone", "Bank Campaign", "Timestamp", "Message Type")
         customer = Upload("customer.csv", csv_bytes((*headers, "Created By"), [
             ("09171234567", "A", "2026-11-12", "Inbound Reply", MONTHLY_VIBER_CREATOR),
+            ("09181234567", "A", "2026-11-12", "Inbound Reply", "MBURGOS"),
+            ("09191234567", "A", "2026-11-12", "Inbound Reply", "Another creator"),
         ]))
-        agent_row = ("09171234567", "A", "2026-11-12", "Agent Reply")
         agents = [
-            Upload("missing-creator.csv", csv_bytes(headers, [agent_row])),
-            Upload("other-creator.csv", csv_bytes((*headers, "Created By"), [(*agent_row, "Another creator")])),
+            Upload("missing-creator.csv", csv_bytes(headers, [
+                ("09171234567", "A", "2026-11-12", "Agent Reply"),
+            ])),
+            Upload("other-creator.csv", csv_bytes((*headers, "Created By"), [
+                ("09181234567", "A", "2026-11-12", "Agent Reply", "Another creator"),
+                ("09191234567", "A", "2026-11-12", "Agent Reply", "Another creator"),
+            ])),
         ]
         with patch("inbound_reply_page.st.session_state", {}):
             daily = prepare_viber_report(agents, [customer])
             monthly = prepare_viber_report(agents, [customer], report_month=REPORT_DATE)
 
-        self.assertEqual(daily.totals.agent_replied, 1)
+        self.assertEqual(daily.totals.agent_replied, 3)
         self.assertTrue(monthly.agent_activity_available)
-        self.assertEqual((monthly.totals.unique_people, monthly.totals.agent_replied), (1, 0))
+        self.assertEqual((monthly.totals.unique_people, monthly.totals.agent_replied), (2, 2))
 
     def test_monthly_touch_requires_both_events_in_the_report_month_for_every_channel(self):
         from inbound_reply_page import prepare_email_report, prepare_sms_report, prepare_viber_report
@@ -179,7 +185,7 @@ class MultipleReplyUploadTests(unittest.TestCase):
             (emails[index], "Sent", touched, author) for index, touched, author in touches
         ]))
         with patch("inbound_reply_page.st.session_state", {}):
-            for month, reply_count, touch_count in ((date(2026, 11, 1), 7, 2), (date(2026, 10, 1), 1, 0)):
+            for month, reply_count, touch_count in ((date(2026, 11, 1), 7, 4), (date(2026, 10, 1), 1, 0)):
                 with self.subTest(month=month):
                     viber = prepare_viber_report(phone_agents, [phone_customers], report_month=month)
                     sms = prepare_sms_report(phone_agents, [phone_customers], report_month=month)
@@ -487,7 +493,7 @@ class AllChannelsPageTests(unittest.TestCase):
             self.assertEqual(app.radio(key="inbound_report_mode").value, "Daily replies")
             for mode, worked, percentages, viber_replies, pending_viber, first_pending in (
                 ("Daily replies", [2, 4, 2], ["66.67%", "80.00%", "40.00%"], 5, 3, "09191234567"),
-                ("Monthly activity", [3, 4, 2], ["100.00%", "80.00%", "50.00%"], 4, 2, "09181234567"),
+                ("Monthly activity", [3, 4, 3], ["100.00%", "80.00%", "75.00%"], 4, 1, "09191234567"),
                 ("Daily replies", [2, 4, 2], ["66.67%", "80.00%", "40.00%"], 5, 3, "09191234567"),
             ):
                 with self.subTest(mode=mode):
@@ -509,7 +515,9 @@ class AllChannelsPageTests(unittest.TestCase):
                             self.assertEqual([book[name]["B2"].value for name in
                                               ("SMS Unreplied", "Viber Unreplied", "Email Unreplied")], [4, pending_viber, 1])
                             self.assertEqual(book["Viber Unreplied"]["D4"].value, first_pending)
-                            self.assertEqual(MONTHLY_VIBER_CREATOR in book["Summary"]["Q3"].comment.text,
+                            self.assertEqual("any agent" in book["Summary"]["Q3"].comment.text,
+                                             mode == "Monthly activity")
+                            self.assertEqual(MONTHLY_VIBER_CREATOR in book["Summary"]["K3"].comment.text,
                                              mode == "Monthly activity")
                             self.assertEqual(book["Summary"]["M5"].value, 1)
                         finally:
