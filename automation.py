@@ -399,6 +399,41 @@ def _formula_has_no_saved_value(formula_cell, cached_cell) -> bool:
     return formula_cell.data_type == "f" and cached_cell.value is None and cached_cell.data_type != "str"
 
 
+def read_overall_account_uids(data: bytes) -> tuple[list[dict[str, Any]], bool, int] | None:
+    """Read account IDs and placement fields from a database's OVERALL sheet."""
+    workbook = _load(data, data_only=True)
+    try:
+        sheet = next((item for item in workbook.worksheets if normalize_header(item.title) == "overall"), None)
+        if sheet is None:
+            return None
+        header_row, _ = _detect_header(sheet)
+        positions = source_column_positions(_headers(sheet, header_row))
+        if "indexoneuid" not in positions:
+            return None
+        uid_column = positions["indexoneuid"]
+        account_columns = [positions[field] for field in ("primary_key", "cardnumber") if field in positions]
+        placement_columns = {field: positions[field] for field in ("product", "level", "AREA", "ChristmasAmnesty")
+                             if field in positions}
+        max_column = max([uid_column, *account_columns, *placement_columns.values()]) + 1
+        records, missing_ids = [], 0
+        for row_number, row in enumerate(sheet.iter_rows(min_row=header_row + 1, max_col=max_column), header_row + 1):
+            cell = row[uid_column]
+            uid = None if cell.data_type == "e" else _identifier(cell.value, cell.number_format)
+            if uid is None:
+                missing_ids += cell.data_type == "e" or any(not _is_blank(row[column].value) for column in account_columns)
+                continue
+            record = {"indexoneuid": uid}
+            for field, column in placement_columns.items():
+                cell = row[column]
+                if cell.data_type == "e":
+                    raise AutomationError(f"{sheet.title}, row {row_number}, {field}: fix Excel error {cell.value}.")
+                record[field] = cell.value
+            records.append(record)
+        return records, "AREA" in positions, missing_ids
+    finally:
+        workbook.close()
+
+
 def read_source(
     data: bytes, sheet_name: str, header_row: int, *, allow_missing: bool = False,
     source_columns: dict[str, int | None] | None = None,

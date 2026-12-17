@@ -23,6 +23,7 @@ from automation import (
     PTP_DATE_HEADER,
     SOURCE_ID_HEADERS,
     _csv_header,
+    _encode_csv,
     assignment_scheme_level,
     IDENTIFIER_FIELDS,
     csv_template_headers,
@@ -36,7 +37,9 @@ from automation import (
     normalize_header,
     normalize_product,
     ob_sort_key,
+    read_overall_account_uids,
     source_column_positions,
+    write_text_csv_sheet,
     write_typed_template_sheet,
 )
 from export_config import (
@@ -246,7 +249,9 @@ def _level(value: Any) -> str:
     return f"level{int(match.group(1))}" if match else normalize_header(value)
 
 
-def separate_negative(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def separate_negative(
+    records: list[dict[str, Any]], *, require_contacts: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
     """Keep source order and group every contactable row exactly once.
 
     Both statuses split CARDS by Level 1/6 and include BEL at every level.
@@ -256,7 +261,7 @@ def separate_negative(records: list[dict[str, Any]]) -> dict[str, list[dict[str,
     groups = {key: [] for key in GROUP_LABELS}
     for record in records:
         record = {**record, "product": normalize_product(record.get("product"))}
-        if not has_contact_details(record):
+        if require_contacts and not has_contact_details(record):
             continue
         qualified = normalize_header(record.get("ChristmasAmnesty")) == "qualified"
         product = normalize_header(record.get("product"))
@@ -277,12 +282,14 @@ def separate_negative(records: list[dict[str, Any]]) -> dict[str, list[dict[str,
     return groups
 
 
-def separate_geo(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+def separate_geo(
+    records: list[dict[str, Any]], *, require_contacts: bool = True,
+) -> dict[str, list[dict[str, Any]]]:
     """Group each Area by Christmas Amnesty and product, combining all levels."""
     groups = {key: [] for key in GEO_GROUP_LABELS}
     for record in records:
         record = {**record, "product": normalize_product(record.get("product"))}
-        if not has_contact_details(record):
+        if require_contacts and not has_contact_details(record):
             continue
         area = normalize_header(record.get("AREA"))
         area_key = "mindanao" if area == "mindanao" else "r3" if area in {"r3", "region3"} else "area_review"
@@ -314,6 +321,60 @@ def export_filename(name: str, extension: str) -> str:
     if not name or re.fullmatch(r"(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?", name, re.I):
         raise AutomationError(f'Invalid filename "{name}". Choose another name.')
     return name + extension
+
+
+@dataclass
+class AccountUidArchive:
+    data: bytes
+    count: int
+    missing_ids: int
+
+
+def build_account_uid_zip(
+    workbooks: list[tuple[str, bytes]], *, excel: bool = False, encoding: str = "cp1252",
+) -> AccountUidArchive:
+    """Export one index_one_uid column per existing GEO or RECO group."""
+    geo_records, reco_records = [], []
+    missing_ids = 0
+    for filename, data in workbooks:
+        try:
+            source = read_overall_account_uids(data)
+        except AutomationError as exc:
+            raise AutomationError(f"{filename}: {exc}") from exc
+        if source is not None:
+            records, is_geo, missing = source
+            (geo_records if is_geo else reco_records).extend(records)
+            missing_ids += missing
+
+    output = BytesIO()
+    filenames = set()
+    extension = ".xlsx" if excel else ".csv"
+    with ZipFile(output, "w", ZIP_DEFLATED) as archive:
+        for groups, names in (
+            (separate_geo(geo_records, require_contacts=False), GEO_OUTPUT_FILENAMES),
+            (separate_negative(reco_records, require_contacts=False), OUTPUT_FILENAMES),
+        ):
+            for group, records in groups.items():
+                if not records:
+                    continue
+                filename = export_filename(names[group], extension)
+                if filename.casefold() in filenames:
+                    raise AutomationError("Give each account ID export a unique filename.")
+                filenames.add(filename.casefold())
+                text = StringIO(newline="")
+                writer = csv.writer(text)
+                writer.writerow((CAMPAIGN_SOURCE_UID_HEADER,))
+                writer.writerows((record["indexoneuid"],) for record in records)
+                contents = _encode_csv(text.getvalue(), "utf-8-sig" if excel else encoding)
+                if excel:
+                    workbook = Workbook(write_only=True)
+                    write_text_csv_sheet(workbook, contents, "Accounts", text_headers=(CAMPAIGN_SOURCE_UID_HEADER,))
+                    workbook_output = BytesIO()
+                    workbook.save(workbook_output)
+                    workbook.close()
+                    contents = workbook_output.getvalue()
+                archive.writestr(filename, contents)
+    return AccountUidArchive(output.getvalue(), len(geo_records) + len(reco_records), missing_ids)
 
 
 def separate_channels(records: list[dict[str, Any]]) -> dict[str, list[dict[str, Any]]]:

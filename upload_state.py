@@ -29,6 +29,7 @@ UPLOAD_GENERATION_KEY = "_upload_generation"
 INBOUND_LOOKUP_FALLBACK_CACHE_KEY = "inbound_reply_lookup_fallback"
 INBOUND_TOTALS_UPLOAD_KEY = "inbound_reply_totals_upload"
 GEO_RECO_WORKBOOKS_KEY = "geo_reco_workbooks"
+ACCOUNT_UID_ARCHIVE_KEY = "geo_reco_account_uid_archive"
 GEO_RECO_SHEET_LAYOUTS_KEY = "geo_reco_sheet_layouts"
 UPLOAD_KEYS = (
     "source_upload", "template_upload", "geo_b2_autostat_uploads", "dashboard_bounce_upload",
@@ -43,6 +44,7 @@ UPLOAD_KEYS = (
     "inbound_reply_email_lookup_uploads", INBOUND_TOTALS_UPLOAD_KEY,
 )
 FILE_STATE_KEYS = {
+    ACCOUNT_UID_ARCHIVE_KEY,
     "result", "source_info", "template_info", "source_previews", "sheet_output_modes",
     GEO_RECO_WORKBOOKS_KEY, GEO_RECO_SHEET_LAYOUTS_KEY, "blast_dashboard_counts", "dashboard_bounce_summary",
     "reco_ptp_result", "reco_ptp_database_catalog",

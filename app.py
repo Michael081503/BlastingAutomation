@@ -14,7 +14,7 @@ from openpyxl.utils import get_column_letter
 
 import app_startup
 
-if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 26:
+if getattr(app_startup, "STARTUP_INTERFACE_VERSION", None) != 27:
     app_startup = importlib.reload(app_startup)
 app_startup.refresh_application_modules()
 
@@ -32,13 +32,14 @@ from exports import (
     RECO_DOCLASS_VERSION, GEO_FIXED_AGENTS_VERSION, GEO_AGENT_AVAILABILITY_VERSION,
     SOURCE_CMS_TAGGING_VERSION, SOURCE_MEMBERSHIP_VERSION, new_endo_cms_assignment,
     source_account_counts, validate_source_exports,
+    build_account_uid_zip,
     NEW_ENDO_COMBINED_OUTPUT_VERSION, NEW_ENDO_GROUP_LABELS, build_new_endo_exports, split_new_endo_areas,
     build_excel_zip, build_export_excel,
     build_geo_exports, build_negative_exports, build_sheet_exports,
 )
 from email_validation import EMAIL_VALIDATION_VERSION
 from geo_autostat import render_geo_autostat
-from upload_state import GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upload_widget_key
+from upload_state import ACCOUNT_UID_ARCHIVE_KEY, GEO_RECO_SHEET_LAYOUTS_KEY, GEO_RECO_WORKBOOKS_KEY, upload_widget_key
 from workbook_password import needs_workbook_password, unlock_workbook
 from agent_cycle_page import manila_today, render_agent_cycle
 from agent_availability import AGENT_AVAILABILITY_VERSION
@@ -137,6 +138,41 @@ def render_shared_workbooks(*, source_page: bool = False) -> None:
         st.session_state.pop(GEO_RECO_WORKBOOKS_KEY, None)
 
 
+def render_account_uid_download(
+    workbooks: list[tuple[str, bytes | None]], *, excel_output: bool, encoding: str,
+) -> None:
+    """Offer the OVERALL account ZIP independently of the campaign worksheet."""
+    unlocked = [(name, data) for name, data in workbooks if data is not None]
+    if not unlocked or len(unlocked) != len(workbooks):
+        st.session_state.pop(ACCOUNT_UID_ARCHIVE_KEY, None)
+        return
+    signature = (
+        tuple((name, hashlib.sha256(data).digest()) for name, data in unlocked),
+        excel_output, encoding, tuple(GEO_OUTPUT_FILENAMES.items()), tuple(OUTPUT_FILENAMES.items()),
+    )
+    cached = st.session_state.get(ACCOUNT_UID_ARCHIVE_KEY)
+    if cached is None or cached["signature"] != signature:
+        cached = {"signature": signature}
+        try:
+            cached["archive"] = build_account_uid_zip(unlocked, excel=excel_output, encoding=encoding)
+        except AutomationError as exc:
+            cached["error"] = str(exc)
+        st.session_state[ACCOUNT_UID_ARCHIVE_KEY] = cached
+    if "error" in cached:
+        st.warning(cached["error"])
+        return
+    archive = cached["archive"]
+    if archive.count:
+        st.download_button(
+            "Download index_one_uid ZIP", archive.data, "index_one_uid.zip",
+            mime="application/zip", key="account_uid_zip", on_click="ignore",
+            help=f"{archive.count:,} accounts from OVERALL, split into the GEO and RECO campaign groups.",
+        )
+    if archive.missing_ids:
+        missing = archive.missing_ids
+        st.warning(f"Missing or invalid index_one_uid for {missing:,} account{'s' if missing != 1 else ''} in OVERALL.")
+
+
 def render_workbook_page() -> None:
     if st.session_state.get("campaign_csv_default_version") != CSV_CAMPAIGN_DEFAULT_VERSION:
         st.session_state["campaign_output_format"] = "CSV (.csv)"
@@ -183,9 +219,12 @@ def render_workbook_page() -> None:
     source_panel = st.container()
     assignment_panel = st.container(key="agent_assignment_section")
     download_area = st.container()
+    account_uid_area = st.container()
     autostat_panel = st.container(key="geo_autostat_section")
     settings = st.container(key="optional_settings_section")
     workbooks = st.session_state.get(GEO_RECO_WORKBOOKS_KEY, [])
+    with account_uid_area:
+        render_account_uid_download(workbooks, excel_output=excel_output, encoding=encoding)
     if workbooks:
         workbook_index = 0
         if len(workbooks) > 1:

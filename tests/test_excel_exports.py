@@ -18,6 +18,93 @@ from exports import campaign_output_files, build_export_csv, build_excel_zip, bu
 
 
 class ExcelExportTests(unittest.TestCase):
+    def test_account_uid_zip_uses_both_overall_sheets_and_keeps_contactless_accounts(self):
+        def database(name, uid_header, rows, *, geo=False):
+            book = Workbook()
+            overall = book.active
+            overall.title = "OVERALL"
+            headers = [uid_header, "Account No.", "Product", "Level", "Christmas Amnesty", "Email", "Phone"]
+            if geo:
+                headers.append("Area")
+            overall.append(headers)
+            for row in rows:
+                overall.append(row)
+            negative = book.create_sheet("NEGATIVE")
+            negative.append(headers)
+            first = list(rows[0])
+            first[0], first[5] = "NEGATIVE-ONLY", "negative@example.com"
+            negative.append(first)
+            output = BytesIO()
+            book.save(output)
+            book.close()
+            upload = BytesIO(output.getvalue())
+            upload.name = name
+            return upload
+
+        geo = database("GEO.xlsx", "old_ic", [
+            ("0000000123456789", "GEO1", "CARDS", 6, None, None, None, "Mindanao"),
+            ("GEO-R3", "GEO2", "BEL", 6, "QUALIFIED", None, None, "Region 3"),
+        ], geo=True)
+        reco_rows = [
+            ("RECO-L1", "RECO1", "CARDS", 1, "QUALIFIED", None, None),
+            ("RECO-L6", "RECO2", "CARDS", 6, None, None, None),
+            (None, "RECO3", "CARDS", 6, None, None, None),
+        ]
+        reco = database("RECO.xlsx", "Old I.C.", reco_rows)
+        uploads = [geo, reco]
+        expected = {
+            "GEO NEGA CARDS - MINDANAO": "0000000123456789",
+            "CS AMNESTY GEO BEL - R3": "GEO-R3",
+            "CS AMNESTY NEGA CARDS - L1": "RECO-L1",
+            "RECO NEGA CARDS - L6": "RECO-L6",
+        }
+        root = Path(__file__).resolve().parents[1]
+        with patch("streamlit.file_uploader", side_effect=lambda label, **kwargs:
+                   uploads if kwargs["key"] == "source_upload" else None), patch("streamlit.download_button") as download:
+            app = AppTest.from_file(str(root / "app.py")).run(timeout=20)
+            self.assertFalse(app.exception)
+            self.assertFalse(app.error)
+            self.assertEqual(app.session_state["result"]["source_sheet"], "NEGATIVE")
+            self.assertTrue(any("1 account in OVERALL" in item.value for item in app.warning))
+            calls = {call.kwargs.get("key"): call for call in download.call_args_list}
+            self.assertIn("csv_zip", calls)
+            lookup = calls["account_uid_zip"]
+            with ZipFile(BytesIO(lookup.args[1])) as archive:
+                self.assertEqual(set(archive.namelist()), {f"{group}.csv" for group in expected})
+                for group, uid in expected.items():
+                    rows = list(csv.reader(StringIO(archive.read(f"{group}.csv").decode("cp1252"))))
+                    self.assertEqual(rows, [["index_one_uid"], [uid]])
+
+            download.reset_mock()
+            app.selectbox(key="campaign_output_format").set_value("Excel (.xlsx)").run(timeout=20)
+            lookup = next(call for call in download.call_args_list if call.kwargs.get("key") == "account_uid_zip")
+            with ZipFile(BytesIO(lookup.args[1])) as archive:
+                self.assertEqual(set(archive.namelist()), {f"{group}.xlsx" for group in expected})
+                for group, uid in expected.items():
+                    book = load_workbook(BytesIO(archive.read(f"{group}.xlsx")))
+                    try:
+                        self.assertEqual(list(book.active.values), [("index_one_uid",), (uid,)])
+                        self.assertEqual((book.active["A2"].data_type, book.active["A2"].number_format), ("s", "@"))
+                    finally:
+                        book.close()
+            uploads[1] = database("RECO.xlsx", "Old I.C.", [
+                ("REPLACEMENT-L6", "RECO4", "CARDS", 6, None, None, None),
+            ])
+            download.reset_mock()
+            app.run(timeout=20)
+            lookup = next(call for call in download.call_args_list if call.kwargs.get("key") == "account_uid_zip")
+            with ZipFile(BytesIO(lookup.args[1])) as archive:
+                book = load_workbook(BytesIO(archive.read("RECO NEGA CARDS - L6.xlsx")))
+                try:
+                    self.assertEqual(list(book.active.values), [("index_one_uid",), ("REPLACEMENT-L6",)])
+                finally:
+                    book.close()
+            uploads.clear()
+            download.reset_mock()
+            app.button(key="clear_all_files").click().run(timeout=20)
+            self.assertFalse(any(call.kwargs.get("key") == "account_uid_zip" for call in download.call_args_list))
+            self.assertNotIn("geo_reco_account_uid_archive", app.session_state)
+
     def test_excel_download_preserves_full_rows_and_literal_identifiers_through_autostat(self):
         accounts = ["5156041234567897", "001234567890123456", "123456789012345678901234", "=2+2",
                     *[f"000000{index:012d}" for index in range(110)]]

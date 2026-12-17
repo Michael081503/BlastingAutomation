@@ -243,6 +243,8 @@ Fresh endorsement workbooks with **Assignment Scheme** are also accepted on **GE
 
 Password-protected source uploads show a masked **Workbook password** field. Enter the opening password to prepare campaign files and AUTOSTAT directly from the original encrypted workbook. Decryption happens in memory; the original file is not changed. **Clear all files** also removes the password from the current session.
 
+**Download index_one_uid ZIP** uses the **OVERALL** worksheet of each uploaded GEO or RECO database with a source ID column. Accounts with a saved ID are included whether or not they have a valid email or phone. Each placement and area file has one column named `index_one_uid` and follows the selected CSV or Excel format.
+
 **Output files** in the sidebar defaults to **CSV (.csv)** for both GEO and RECO; choose **Excel (.xlsx)** for workbook copies. Individual downloads and ZIP contents follow this setting. GEO and RECO Email files label the source ID `index_one_uid`. Account-number protection is always on for CSV: nonempty `primary_key`, `cardnumber` and `phone` receive a leading tab so Excel preserves their digits through open/save cycles. Source IDs, amounts and other columns have no added prefix. **CSV file type** defaults to Windows-1252 without a UTF-8 marker; choose **CSV UTF-8 (Comma delimited)** for other characters.
 
 Changes to uploads, filenames, sheets, header rows, mappings, agent order, format, grouping or filename configuration automatically rebuild the download. Routine reruns reuse the prepared result. Errors hide campaign downloads until valid inputs are supplied. Filenames from `export_config.py` apply to individual downloads, ZIP contents and previews, with `.xlsx` or `.csv` matching the selected format.
