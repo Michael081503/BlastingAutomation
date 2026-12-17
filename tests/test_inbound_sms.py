@@ -29,7 +29,7 @@ def sms_files():
 
 
 class SmsOutputTests(unittest.TestCase):
-    def test_sms_agent_worked_counts_calls_or_replies_on_any_date(self):
+    def test_sms_agent_worked_counts_calls_or_replies_in_the_report_month(self):
         from inbound_reply_page import prepare_sms_report
         from inbound_summary import summary_rows
 
@@ -40,15 +40,18 @@ class SmsOutputTests(unittest.TestCase):
 
         clients = Upload("clients.csv", csv_bytes(
             ("Received Date / Time", "Debtor Name", "Client", "Account No.", "Phone Number"), [
+                ("2026-10-31", "Older message", "SBC Cards B2", "0001", "09171234567"),
                 ("2026-11-20", "One", "SBC Cards B2", "0001", "09171234567"),
                 ("2026-11-20", "Two", "SBC Cards B2", "0002", "09181234567"),
                 ("2026-11-20", "Three", "SBC Cards B2", "0003", "09191234567"),
             ],
         ))
         calls = Upload("calls.csv", csv_bytes(
-            ("Call Type", "Client", "Account", "Contact Number", "Date"), [
-                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-01"),
-                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-02"),
+            ("Call Type", "Client", "Account", "Contact Number", "Date", "Remarks By"), [
+                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-01", "MBURGOS"),
+                ("Outgoing Call", "SBC Cards B2", "0001", "09171234567", "2026-11-02", "Shawn Michael Burgos"),
+                ("Outgoing Call", "SBC Cards B2", "0003", "09191234567", "2026-10-31", "MBURGOS"),
+                ("Outgoing Call", "SBC Cards B2", "0003", "09191234567", "2026-11-25", "Another agent"),
             ],
         ))
         replies = Upload("replies.csv", csv_bytes(("Phone", "Account No.", "Timestamp"), [
@@ -60,15 +63,16 @@ class SmsOutputTests(unittest.TestCase):
         with patch("inbound_reply_page.st.session_state", {}), \
                 patch("inbound_reply_page.st.warning") as warning, patch("inbound_reply_page.st.error") as error:
             daily = prepare_sms_report([calls, replies, email], [clients])
-            report = prepare_sms_report([calls, replies, email], [clients], monthly_activity=True)
+            report = prepare_sms_report([calls, replies, email], [clients], report_month=date(2026, 11, 1))
 
         error.assert_not_called()
         self.assertIn("Email file 1", warning.call_args.args[0])
         self.assertIn("insurance-email.csv", warning.call_args.args[0])
-        self.assertEqual([touched for _, touched in daily.client_touches], [True, False, False])
-        self.assertEqual([touched for _, touched in report.client_touches], [True, True, False])
+        self.assertEqual([touched for _, touched in daily.client_touches], [True, False, True])
+        self.assertEqual([(client.name, touched) for client, touched in report.client_touches],
+                         [("One", True), ("Two", True), ("Three", False)])
         self.assertEqual(report.totals.agent_replied, 0)
-        row, = summary_rows("", date(2026, 11, 30), "", sms_report=report)
+        row, = summary_rows("", date(2026, 11, 30), "", sms_report=report, monthly_activity=True)
         self.assertEqual((row[9], row[14]), (3, 2))
 
     def test_client_and_agent_touch_workbooks_keep_one_client_row_per_account(self):

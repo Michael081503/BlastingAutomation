@@ -14,13 +14,14 @@ from zipfile import BadZipFile, ZipFile
 from inbound_email import EmailSource
 from inbound_reply import (
     INBOUND_MESSAGE_COLUMN_WIDTH, MINDANAO_CAMPAIGN, PL_RECOVERY_CAMPAIGN, R3_CAMPAIGN, SBLEGAL_CAMPAIGN,
+    MONTHLY_AGENT_ALIASES,
     InboundReplyError, ReplySource, append_report_detail_rows, fit_report_text,
     inbound_campaign_label, normalized_campaign, normalized_name, normalized_phone, sbc_bucket_campaign,
     replied_records, sbc_level_campaign, unreplied_records,
 )
 
 
-INBOUND_SUMMARY_VERSION = 17
+INBOUND_SUMMARY_VERSION = 20
 BLAST_PERCENTAGE_FORMULAS_VERSION = 1
 OVERALL_BLAST_COVERAGE_VERSION = 2
 OVERALL_BLAST_LABEL = "TOTAL — ALL CAMPAIGNS"
@@ -420,19 +421,23 @@ def build_summary_workbook(campaign: str, report_date: date, sent_to_ops: str,
         "Repeated replies count once per customer email address within each campaign from DC Checking. "
         "Customer replies remain counted after an agent responds.",
         "INBOUND REPLY")
+    month_agents = " or ".join(MONTHLY_AGENT_ALIASES)
     for reply_column, channel in (("J", "SMS"), ("K", "Viber")):
+        creator_scope = (f" Monthly Viber includes rows with {month_agents} in Created By."
+                         if channel == "Viber" and monthly_activity else "")
         sheet[f"{reply_column}3"].comment = Comment(
             f"Unique customer accounts that replied through {channel}, regardless of receiving inbox or assigned agent. "
             "Repeated replies count once per phone number within each campaign. "
-            "Contacts found only in the agent-replies file are excluded.", "INBOUND REPLY")
+            "Contacts found only in the agent-replies file are excluded." + creator_scope, "INBOUND REPLY")
     worked_definitions = (
         "Unique customers with a confirmed sent Email reply within the report's reply window.",
         "Unique customers in the agent-reply upload, or clients with a logged call in Agent Touch files.",
         "Unique customers with a confirmed Viber reply in the same campaign within the report's reply window.",
     ) if not monthly_activity else (
-        "Unique customers with at least one sent Email History entry on any uploaded date.",
-        "Unique customers with at least one logged agent call or SMS reply on any uploaded date.",
-        "Unique customers with at least one Viber agent touch in the same campaign on any uploaded date.",
+        f"Customers who emailed and had at least one sent Email History entry by {month_agents} in the report month.",
+        f"Customers who replied and had at least one logged call or SMS reply by {month_agents} in the report month.",
+        "Customers who replied and had at least one agent touch in the same campaign and report month. "
+        f"Both rows must list {month_agents} in Created By.",
     )
     for (channel, count_column, percent_column), definition in zip(
         (("EMAIL", "M", "N"), ("SMS", "O", "P"), ("VIBER", "Q", "R")), worked_definitions,

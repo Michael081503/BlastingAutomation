@@ -16,13 +16,13 @@ from zlib import error as ZlibError
 from email_validation import validated_email
 from inbound_reply import (
     CAMPAIGN_HEADER_ALIASES, SBLEGAL_CAMPAIGN, CampaignReplyCounts, InboundReplyError, build_reply_workbook, combine_reply_rows,
-    excluded_inbound_campaign, inbound_campaign_label, inbound_csv_delimiter, matches_reply_time, normalized_campaign,
+    excluded_inbound_campaign, in_report_month, inbound_campaign_label, inbound_csv_delimiter, matches_reply_time, normalized_campaign,
     normalized_name,
     reply_date_column, reply_day, reply_timestamp, reply_xlsx_rows,
 )
 
 
-EMAIL_REPLY_VERSION = 19
+EMAIL_REPLY_VERSION = 21
 EMAIL_REPLY_WINDOW_DAYS = 2
 EMAIL_CAMPAIGN_LOOKUP_VERSION = 1
 SBC_INSURANCE_EMAIL_CAMPAIGN = "SBC Insurance"
@@ -155,7 +155,7 @@ def _dc_checking_columns(headers, rows, positions):
 
 
 def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: bool,
-               retain_duplicate_details: bool) -> EmailSource:
+               retain_duplicate_details: bool, report_month: date | None) -> EmailSource:
     rows = iter(rows)
     positions = None
     for _ in range(50):
@@ -183,6 +183,9 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         if not any(value is not None and str(value).strip() for value in row):
             continue
         values = {field: row[index] if index < len(row) else None for field, index in positions.items()}
+        timestamp = reply_timestamp(values.get("reply_date"))
+        if report_month is not None and not in_report_month(timestamp, report_month):
+            continue
         campaign = str(values.get("campaign") or "").strip() or SBLEGAL_CAMPAIGN
         if excluded_inbound_campaign(campaign):
             sbf_rows_excluded += 1
@@ -209,14 +212,14 @@ def _read_rows(rows, filename: str, kind: str, sheet: str, *, require_campaign: 
         records.append(EmailRecord(
             email, campaign,
             bool(str(values.get("sent") or "").strip()), str(values.get("agent") or "").strip(), source_values,
-            reply_timestamp(values.get("reply_date")), undated_source=not has_reply_dates,
+            timestamp, undated_source=not has_reply_dates,
         ))
     return EmailSource(filename, headers, tuple(records), excluded, sheet, has_reply_dates=has_reply_dates,
                        sbf_rows_excluded=sbf_rows_excluded, corrected_dc_columns=positions["email"] != original_email)
 
 
 def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign: bool = True,
-                      retain_duplicate_details: bool = True) -> EmailSource:
+                      retain_duplicate_details: bool = True, report_month: date | None = None) -> EmailSource:
     if kind not in {"dc", "history"}:
         raise InboundReplyError("Choose DC Checking or Email History for this upload.")
     extension = Path(filename).suffix.casefold()
@@ -234,7 +237,8 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
         try:
             delimiter = inbound_csv_delimiter(text)
             return _read_rows(csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True), filename, kind, "CSV",
-                              require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)
+                              require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details,
+                              report_month=report_month)
         except csv.Error as error:
             raise InboundReplyError(f"{filename}: the CSV contains an incomplete quoted field.") from error
     if extension != ".xlsx":
@@ -269,7 +273,8 @@ def read_email_source(filename: str, data: bytes, *, kind: str, require_campaign
                 )
         sheet = candidates[0]
         return _read_rows(reply_xlsx_rows(sheet), filename, kind, sheet.title,
-                          require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details)
+                          require_campaign=require_campaign, retain_duplicate_details=retain_duplicate_details,
+                          report_month=report_month)
     except InboundReplyError:
         raise
     except MemoryError as error:

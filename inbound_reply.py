@@ -15,9 +15,14 @@ from textwrap import TextWrapper
 from typing import Iterable
 
 
-VIBER_REPLY_VERSION = 18
+VIBER_REPLY_VERSION = 20
 VIBER_REPLY_WINDOW_DAYS = 2
 VIBER_AGENT_TOUCH_VERSION = 2
+MONTHLY_AGENT_ALIASES = ("MBURGOS", "Shawn Michael Burgos")
+ACTIVITY_AUTHOR_HEADERS = (
+    "createdby", "remarksby", "remarkby", "sentby", "calledby", "loggedby", "author",
+    "agentcode", "agentusername", "agentname", "agent", "agentlark", "person", "username",
+)
 SMS_CLIENT_TOUCH_VERSION = 4
 SMS_AGENT_WORKED_VERSION = 1
 CUSTOMER_REPLY_POPULATION_VERSION = 1
@@ -175,6 +180,10 @@ def reply_day(value: object, *, day_first: bool = False) -> date | None:
     return timestamp.date() if isinstance(timestamp, datetime) else timestamp
 
 
+def in_report_month(timestamp: date | datetime | None, report_month: date) -> bool:
+    return timestamp is not None and (timestamp.year, timestamp.month) == (report_month.year, report_month.month)
+
+
 def reply_xlsx_rows(sheet):
     """Keep Excel date-only cells distinct from timestamps at midnight."""
     from openpyxl.styles.numbers import is_datetime
@@ -319,7 +328,8 @@ def _header_positions(row: Iterable, *, require_campaign: bool = True) -> tuple[
     return (positions, layout) if required <= positions.keys() else None
 
 
-def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: bool = True) -> ReplySource:
+def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: bool = True,
+               report_month: date | None = None) -> ReplySource:
     rows = iter(rows)
     header = None
     for _ in range(50):
@@ -340,6 +350,10 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
     for row in rows:
         if not any(value is not None and str(value).strip() for value in row):
             continue
+        date_index = positions.get("reply_date", len(row))
+        timestamp = reply_timestamp(row[date_index], day_first=True) if date_index < len(row) else None
+        if report_month is not None and not in_report_month(timestamp, report_month):
+            continue
         values = {name: str(row[index]).strip() if index < len(row) and row[index] is not None else ""
                   for name, index in positions.items()}
         campaign = values.get("campaign") or SBLEGAL_CAMPAIGN
@@ -348,8 +362,6 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
         if not values.get("account") and not normalized_name(values.get("name", "")) and not normalized_phone(values["phone"]):
             excluded += 1
             continue
-        date_index = positions.get("reply_date", len(row))
-        timestamp = reply_timestamp(row[date_index], day_first=True) if date_index < len(row) else None
         records.append(ReplyRecord(
             values.get("name", ""), values["phone"], inbound_campaign_label(campaign),
             values.get("message_type", ""), tuple(row), values.get("account", ""),
@@ -361,7 +373,8 @@ def _read_rows(rows: Iterable, filename: str, sheet: str, *, require_campaign: b
     return deduplicate_client_accounts(source) if layout == "client" else source
 
 
-def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = True) -> ReplySource:
+def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = True,
+                      report_month: date | None = None) -> ReplySource:
     extension = Path(filename).suffix.casefold()
     if extension == ".csv":
         encodings = ("utf-16",) if data.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "cp1252")
@@ -377,7 +390,7 @@ def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = Tr
         try:
             delimiter = inbound_csv_delimiter(text)
             return _read_rows(csv.reader(StringIO(text, newline=""), delimiter=delimiter, strict=True), filename, "CSV",
-                              require_campaign=require_campaign)
+                              require_campaign=require_campaign, report_month=report_month)
         except csv.Error as error:
             raise InboundReplyError(f"{filename}: the CSV has an incomplete or invalid quoted field.") from error
     if extension == ".xlsx":
@@ -406,7 +419,7 @@ def read_reply_source(filename: str, data: bytes, *, require_campaign: bool = Tr
                 )
             sheet = candidates[0][0]
             return _read_rows(reply_xlsx_rows(sheet), filename, sheet.title,
-                              require_campaign=require_campaign)
+                              require_campaign=require_campaign, report_month=report_month)
         finally:
             workbook.close()
     raise InboundReplyError(f"{filename}: upload a .csv or .xlsx file.")
@@ -570,6 +583,24 @@ def matches_reply_time(customer_times, agent_times, *, window_days: int) -> bool
         if any(day + offset in latest_by_day for offset in range(1, window_days + 1)):
             return True
     return False
+
+
+def filter_monthly_agent_activity(source, *, author_headers=ACTIVITY_AUTHOR_HEADERS, require_author=False):
+    """Apply the agent scope before combining uploads with different headers."""
+    headers = [normalized_name(header).replace(" ", "") for header in source.headers]
+    available = [header for header in author_headers if header in headers]
+    columns = [headers.index(header) for header in available if headers.count(header) == 1]
+    if not columns:
+        return replace(source, records=()) if require_author or available else source
+
+    aliases = {normalized_name(alias) for alias in MONTHLY_AGENT_ALIASES}
+    records = []
+    for row in source.records:
+        author_values = (row.source_values[index] for index in columns if index < len(row.source_values))
+        author = next((name for value in author_values if (name := normalized_name(str(value or "")))), "")
+        if author in aliases:
+            records.append(row)
+    return replace(source, records=tuple(records))
 
 
 def match_viber_sources(message_logs: ReplySource, campaign_replies: ReplySource, *,

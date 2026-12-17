@@ -12,9 +12,10 @@ import streamlit as st
 
 from inbound_reply import (
     VIBER_REPLY_VERSION, VIBER_REPLY_WINDOW_DAYS, VIBER_AGENT_TOUCH_VERSION, VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE,
+    MONTHLY_AGENT_ALIASES,
     INBOUND_CSV_DELIMITER_VERSION, SMS_AGENT_WORKED_VERSION, SMS_CLIENT_TOUCH_VERSION,
     MANILA_TIMEZONE, SBLEGAL_CAMPAIGN, InboundReplyError, ReplySource, ViberReplyReport,
-    build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts,
+    build_people_csv, build_unreplied_workbook, combine_reply_rows, deduplicate_client_accounts, filter_monthly_agent_activity,
     match_client_touches, match_viber_sources, matches_reply_time, normalized_name, normalized_phone, people_rows,
     read_reply_source,
 )
@@ -34,9 +35,9 @@ from inbound_summary import (
 )
 
 
-INBOUND_REPLY_PAGE_VERSION = 39
+INBOUND_REPLY_PAGE_VERSION = 42
 INBOUND_REPLY_TITLE = "INBOUND REPLY"
-VIBER_MATCHING_PAGE_VERSION = 5
+VIBER_MATCHING_PAGE_VERSION = 6
 EMAIL_MATCHING_PAGE_VERSION = 1
 GROUPED_SUMMARY_OUTPUT_VERSION = 1
 VISIBLE_WORKSPACE_SECTIONS_VERSION = 1
@@ -131,7 +132,7 @@ def upload_signature(files):
 
 
 def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignLookup | None = None, *,
-                         monthly_activity: bool = False) -> ViberReplyReport | None:
+                         report_month: date | None = None) -> ViberReplyReport | None:
     """Keep prepared files session-local and invalidate on upload content changes."""
     if not agent_uploads or not customer_uploads:
         st.session_state.pop("inbound_reply_viber_result", None)
@@ -139,21 +140,21 @@ def prepare_viber_report(agent_uploads, customer_uploads, lookup: EmailCampaignL
     agent_files, customer_files = upload_contents(agent_uploads), upload_contents(customer_uploads)
     signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, VIBER_MATCHING_PAGE_VERSION,
                  VIBER_REPLY_VERSION, VIBER_AGENT_TOUCH_VERSION, INBOUND_CSV_DELIMITER_VERSION,
-                 VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE, PHONE_CAMPAIGN_LOOKUP_VERSION, monthly_activity,
+                 VIBER_AGENT_REPLIED_SOURCE, VIBER_MATCH_MODE, PHONE_CAMPAIGN_LOOKUP_VERSION, report_month,
                  upload_signature(agent_files), upload_signature(customer_files),
                  lookup.signature if lookup is not None else None)
     cached = st.session_state.get("inbound_reply_viber_result")
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_viber_result", None)
         try:
-            agents, customers = read_viber_uploads(agent_files, customer_files, monthly_activity=monthly_activity)
+            agents, customers = read_viber_uploads(agent_files, customer_files, report_month=report_month)
             agent_activity_available = (any(normalized_phone(row.phone) for row in agents.records) if agents.records
                                         else bool(agents.headers))
             if lookup is not None:
                 customers = apply_phone_campaign_lookup(customers, lookup)
                 agents = apply_phone_campaign_lookup(agents, lookup)
             report = match_viber_sources(customers, agents, agent_replied_source=VIBER_AGENT_REPLIED_SOURCE,
-                                         match_mode=VIBER_MATCH_MODE, match_timestamps=not monthly_activity,
+                                         match_mode=VIBER_MATCH_MODE, match_timestamps=report_month is None,
                                          agent_activity_available=agent_activity_available)
             cached = {"signature": signature, "report": report}
         except InboundReplyError as error:
@@ -235,14 +236,15 @@ def render_campaign_lookup(uploads) -> EmailCampaignLookup | None:
     return saved_lookup.with_fallback(uploaded_lookup)
 
 
-def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLookup | None = None) -> EmailReplyReport | None:
+def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLookup | None = None, *,
+                         report_month: date | None = None) -> EmailReplyReport | None:
     cache_key = "inbound_reply_email_result"
     if not dc_uploads:
         st.session_state.pop(cache_key, None)
         return None
     history_files, dc_files = upload_contents(history_uploads), upload_contents(dc_uploads)
     history_signature, dc_signature = upload_signature(history_files), upload_signature(dc_files)
-    customer_signature = (PL_RECOVERY_LOOKUP_VERSION, EMAIL_REPLY_VERSION, dc_signature,
+    customer_signature = (PL_RECOVERY_LOOKUP_VERSION, EMAIL_REPLY_VERSION, dc_signature, report_month,
                           lookup.signature if lookup is not None else None)
     signature = (customer_signature, history_signature)
     cached = st.session_state.get(cache_key, {})
@@ -255,7 +257,7 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
             customers = {"signature": customer_signature}
             try:
                 with st.spinner("Reading Email customer files…"):
-                    customers["source"] = read_email_customers(dc_files, lookup)
+                    customers["source"] = read_email_customers(dc_files, lookup, report_month=report_month)
             except InboundReplyError as error:
                 customers["error"] = str(error)
         cached = {"signature": signature, "customers": customers}
@@ -269,8 +271,11 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
                     for name, digest in history_signature:
                         if digest in dc_digests:
                             raise InboundReplyError(f"{name}: this Email History file is identical to a DC Checking upload.")
-                    history = merge_email_sources([read_email_source(name, data, kind="history")
-                                                   for name, data in history_files])
+                    sources = [read_email_source(name, data, kind="history", report_month=report_month)
+                               for name, data in history_files]
+                    if report_month is not None:
+                        sources = [filter_monthly_agent_activity(source) for source in sources]
+                    history = merge_email_sources(sources)
                 except InboundReplyError as error:
                     cached["error"] = str(error)
             cached["report"] = match_email_sources(customers["source"], history)
@@ -280,8 +285,9 @@ def prepare_email_report(history_uploads, dc_uploads, lookup: EmailCampaignLooku
     return cached.get("report")
 
 
-def read_email_customers(files, lookup: EmailCampaignLookup | None) -> EmailSource:
-    sources = [read_email_source(name, data, kind="dc", require_campaign=False, retain_duplicate_details=False)
+def read_email_customers(files, lookup: EmailCampaignLookup | None, *, report_month: date | None = None) -> EmailSource:
+    sources = [read_email_source(name, data, kind="dc", require_campaign=False, retain_duplicate_details=False,
+                                 report_month=report_month)
                for name, data in files]
     if lookup is not None:
         return apply_email_campaign_lookup(merge_email_sources(sources), lookup)
@@ -302,19 +308,20 @@ def merge_phone_sources(sources: list[ReplySource]) -> ReplySource:
     )
 
 
-def read_viber_uploads(agent_files, customer_files, *, monthly_activity: bool = False) -> tuple[ReplySource, ReplySource]:
+def read_viber_uploads(agent_files, customer_files, *, report_month: date | None = None) -> tuple[ReplySource, ReplySource]:
     """Read Viber message logs and agent touch lists from the selected upload slots."""
+    monthly = report_month is not None
     agents, customers = [], []
     for files, slot in ((customer_files, customers), (agent_files, agents)):
         for name, data in files:
-            source = read_reply_source(name, data, require_campaign=False)
+            source = read_reply_source(name, data, require_campaign=False, report_month=report_month)
             headers = [normalized_name(header).replace(" ", "") for header in source.headers]
             if "messagetype" not in headers:
                 slot.append(source)
                 continue
 
             by_type = {"agent reply": [], "inbound reply": []}
-            status_column = headers.index("status") if monthly_activity and headers.count("status") == 1 else None
+            status_column = headers.index("status") if monthly and headers.count("status") == 1 else None
             for row in source.records:
                 message_type = normalized_name(row.message_type)
                 if (message_type == "agent reply" and status_column is not None and status_column < len(row.source_values)
@@ -329,11 +336,17 @@ def read_viber_uploads(agent_files, customer_files, *, monthly_activity: bool = 
                 if records or destination is slot:
                     destination.append(replace(source, records=tuple(records),
                                                excluded_rows=source.excluded_rows if destination is slot else 0))
+    if monthly:
+        for sources in (agents, customers):
+            sources[:] = [
+                filter_monthly_agent_activity(source, author_headers=("createdby",), require_author=True)
+                for source in sources
+            ]
     return merge_phone_sources(agents), merge_phone_sources(customers)
 
 
-def read_phone_customers(files, *, sms=False, has_agent_touches=False) -> ReplySource:
-    sources = [read_reply_source(name, data, require_campaign=False) for name, data in files]
+def read_phone_customers(files, *, sms=False, has_agent_touches=False, report_month: date | None = None) -> ReplySource:
+    sources = [read_reply_source(name, data, require_campaign=False, report_month=report_month) for name, data in files]
     if sms:
         for source in sources:
             if source.layout == "agent_touch":
@@ -345,11 +358,11 @@ def read_phone_customers(files, *, sms=False, has_agent_touches=False) -> ReplyS
     return customers
 
 
-def read_sms_agent_uploads(files) -> tuple[list[ReplySource], list[str]]:
+def read_sms_agent_uploads(files, *, report_month: date | None = None) -> tuple[list[ReplySource], list[str]]:
     sources, email_history_files = [], []
     for name, content in files:
         try:
-            source = read_reply_source(name, content, require_campaign=False)
+            source = read_reply_source(name, content, require_campaign=False, report_month=report_month)
         except InboundReplyError as sms_error:
             try:
                 read_email_source(name, content, kind="history")
@@ -359,12 +372,12 @@ def read_sms_agent_uploads(files) -> tuple[list[ReplySource], list[str]]:
             continue
         if source.layout == "client":
             raise InboundReplyError(f"{source.filename}: upload Client workbooks in SMS file 2.")
-        sources.append(source)
+        sources.append(filter_monthly_agent_activity(source) if report_month is not None else source)
     return sources, email_history_files
 
 
 def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLookup | None = None, *,
-                       monthly_activity: bool = False) -> ViberReplyReport | None:
+                       report_month: date | None = None) -> ViberReplyReport | None:
     """Build the SMS reply report or the Client and Agent Touch report."""
     if not agent_uploads or not customer_uploads:
         st.session_state.pop("inbound_reply_sms_result", None)
@@ -372,26 +385,27 @@ def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLoo
     agent_files, customer_files = upload_contents(agent_uploads), upload_contents(customer_uploads)
     signature = (PL_RECOVERY_LOOKUP_VERSION, AGENT_FIRST_UPLOADS_VERSION, SMS_MATCHING_PAGE_VERSION,
                  VIBER_REPLY_VERSION, INBOUND_CSV_DELIMITER_VERSION, SMS_CLIENT_TOUCH_VERSION, SMS_AGENT_WORKED_VERSION,
-                 PHONE_CAMPAIGN_LOOKUP_VERSION, monthly_activity,
+                 PHONE_CAMPAIGN_LOOKUP_VERSION, report_month,
                  upload_signature(agent_files), upload_signature(customer_files),
                  lookup.signature if lookup is not None else None)
     cached = st.session_state.get("inbound_reply_sms_result")
     if cached is None or cached["signature"] != signature:
         st.session_state.pop("inbound_reply_sms_result", None)
         try:
-            agent_sources, email_history_files = read_sms_agent_uploads(agent_files)
+            agent_sources, email_history_files = read_sms_agent_uploads(agent_files, report_month=report_month)
             if not agent_sources:
                 raise InboundReplyError(
                     f"Upload {', '.join(email_history_files)} in Email file 1 and add an agent touch or reply file to SMS file 1."
                 )
             touch_sources = [source for source in agent_sources if source.layout == "agent_touch"]
-            accounts = read_phone_customers(customer_files, sms=True, has_agent_touches=bool(touch_sources))
+            accounts = read_phone_customers(customer_files, sms=True, has_agent_touches=bool(touch_sources),
+                                            report_month=report_month)
             replied = merge_phone_sources([source for source in agent_sources if source.layout != "agent_touch"])
             if lookup is not None:
                 accounts = apply_phone_campaign_lookup(accounts, lookup)
             if accounts.layout == "client":
                 touches = merge_phone_sources(touch_sources)
-                report = match_client_touches(accounts, touches, replied, monthly_activity=monthly_activity)
+                report = match_client_touches(accounts, touches, replied, monthly_activity=report_month is not None)
             else:
                 if lookup is not None:
                     replied = apply_phone_campaign_lookup(replied, lookup)
@@ -409,7 +423,7 @@ def prepare_sms_report(agent_uploads, customer_uploads, lookup: EmailCampaignLoo
     return cached["report"]
 
 
-def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None = None) -> tuple[
+def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None = None, *, report_month: date | None = None) -> tuple[
         tuple[str, ...], dict[str, EmailSource | ReplySource]]:
     """Collect campaign labels and unmatched customer rows, including from pending uploads."""
     sources, unmatched = [], {}
@@ -424,7 +438,7 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
         st.session_state.pop("inbound_reply_campaign_labels", None)
         return (), unmatched
     signature = (PL_RECOVERY_LOOKUP_VERSION, VIBER_REPLY_VERSION, VIBER_MATCHING_PAGE_VERSION, EMAIL_CAMPAIGN_LOOKUP_VERSION,
-                 SMS_CLIENT_TOUCH_VERSION, PHONE_CAMPAIGN_LOOKUP_VERSION,
+                 SMS_CLIENT_TOUCH_VERSION, PHONE_CAMPAIGN_LOOKUP_VERSION, report_month,
                  email_lookup.signature if email_lookup is not None else None,
                  tuple((channel, upload_signature(files)) for channel, files in sources))
     cached = st.session_state.get("inbound_reply_campaign_labels")
@@ -434,9 +448,9 @@ def prepare_campaign_inputs(channels, email_lookup: EmailCampaignLookup | None =
         for channel, files in sources:
             try:
                 if channel == "VIBER":
-                    _, source = read_viber_uploads((), files)
+                    _, source = read_viber_uploads((), files, report_month=report_month)
                 else:
-                    source = read_phone_customers(files, sms=True)
+                    source = read_phone_customers(files, sms=True, report_month=report_month)
                 if email_lookup is not None:
                     source = apply_phone_campaign_lookup(source, email_lookup)
                 labels.extend(record.campaign for record in source.records
@@ -472,7 +486,7 @@ def render_sms_details(report: ViberReplyReport, report_date: date, *, monthly_a
                                        (totals.unique_people, totals.agent_replied, totals.awaiting_reply,
                                         clients_touched, unique_touches)):
             column.metric(label, f"{count:,}")
-        counted_activity = "a logged call or SMS reply on any uploaded date" if monthly_activity else "a logged call"
+        counted_activity = "a logged call or SMS reply in the report month" if monthly_activity else "a logged call"
         st.caption(f"Removed {report.message_logs.duplicate_rows:,} duplicate Client rows. "
                    f"Agent Worked counts each client with {counted_activity}.")
         if report.message_logs.lookup_applied:
@@ -628,7 +642,7 @@ def render_viber_details(report: ViberReplyReport, report_date: date | None = No
         )
         if monthly_activity:
             st.caption("Agent Worked counts each customer once per campaign when the uploads contain an agent reply "
-                       "or a verified agent touch on any date. Bounced agent replies are excluded.")
+                       "or a verified agent touch in the report month. Bounced agent replies are excluded.")
         else:
             st.caption("Agent replies match the same phone number and campaign at or after a customer message "
                        f"on the same Manila calendar day or within the next {VIBER_REPLY_WINDOW_DAYS} calendar days.")
@@ -666,13 +680,15 @@ def render_inbound_reply() -> None:
         st.subheader("Upload files")
         monthly_activity = st.radio(
             "Report mode", ("Daily replies", "Monthly activity"), horizontal=True, key="inbound_report_mode",
-            help="Daily replies uses the reply windows. Monthly activity counts one touch across the dates in your uploads.",
+            help="Monthly activity counts clients who replied and had at least one agent touch in the report month.",
         ) == "Monthly activity"
         st.caption("Select one or more files in each upload field. File 1 is for agent replies or SMS Agent Touch. "
                    "File 2 is for customer replies or SMS Client workbooks.")
         for column, channel in zip(st.columns(3), CHANNELS):
             with column:
                 st.markdown(f"**{channel}**")
+                if channel == "VIBER" and monthly_activity:
+                    st.caption(f"Monthly Viber uses {' or '.join(MONTHLY_AGENT_ALIASES)} in Created By.")
                 for number in (1, 2):
                     role = "Agent replies" if number == 1 else "Customer replies"
                     label = f"{channel} file {number} — {role}"
@@ -740,12 +756,13 @@ def render_inbound_reply() -> None:
                 if source.missing_campaign_rows:
                     st.warning(f"{source.filename}: {source.missing_campaign_rows:,} rows have contact details but no usable campaign.")
 
-    viber_report = prepare_viber_report(*reply_uploads["VIBER"], email_lookup, monthly_activity=monthly_activity)
-    email_report = prepare_email_report(*reply_uploads["EMAIL"], email_lookup)
-    sms_report = prepare_sms_report(*reply_uploads["SMS"], email_lookup, monthly_activity=monthly_activity)
+    report_month = report_date.replace(day=1) if monthly_activity else None
+    viber_report = prepare_viber_report(*reply_uploads["VIBER"], email_lookup, report_month=report_month)
+    email_report = prepare_email_report(*reply_uploads["EMAIL"], email_lookup, report_month=report_month)
+    sms_report = prepare_sms_report(*reply_uploads["SMS"], email_lookup, report_month=report_month)
     channels = (("SMS", reply_uploads["SMS"], sms_report), ("VIBER", reply_uploads["VIBER"], viber_report),
                 ("EMAIL", reply_uploads["EMAIL"], email_report))
-    source_campaigns, unmatched_sources = prepare_campaign_inputs(channels, email_lookup)
+    source_campaigns, unmatched_sources = prepare_campaign_inputs(channels, email_lookup, report_month=report_month)
     campaign_totals = merge_campaign_totals(report_date, st.session_state.get("inbound_reply_campaign_totals"))
     active_ticket_counts = email_lookup.active_ticket_counts if email_lookup is not None else {}
     has_phone_customers = bool(reply_uploads["SMS"][1] or reply_uploads["VIBER"][1])
@@ -786,7 +803,9 @@ def render_inbound_reply() -> None:
         )
         st.caption(
             "UNIQUE RESULT counts each replying customer once per channel and campaign. "
-            + ("Monthly Agent Worked counts at least one agent touch across the uploaded dates."
+            + (f"For {report_date:%B %Y}, Agent Worked counts each client once per channel and campaign after a dated "
+               f"customer reply and at least one dated touch by {' or '.join(MONTHLY_AGENT_ALIASES)} in that Manila "
+               "calendar month. Either can happen first."
                if monthly_activity else "Daily Agent Worked uses the channel's reply or touch rules.")
         )
         if source_campaigns or any(report is not None for _, _, report in channels):
