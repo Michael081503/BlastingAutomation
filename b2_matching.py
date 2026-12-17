@@ -244,6 +244,7 @@ class B2MatchResult:
     bundle: AutostatBundle
     stats: dict[str, int]
     audit: list[dict[str, Any]]
+    account_uids: list[str]
 
 
 def build_b2_exports(
@@ -363,13 +364,16 @@ def build_b2_exports(
                 "Reason": reason,
             })
 
-    files, summaries = [], []
+    files, summaries, account_uids = [], [], []
     for group, contacts in groups.items():
         contacts = unique_account_contacts(contacts)
         emails = {_key(account): value for account, value in contacts.emails}
         phones = {_key(account): value for account, value in contacts.phones}
         rows = []
         for record in sorted(records[group], key=lambda record: ob_sort_key(record.get("OB")), reverse=True):
+            uid = record["indexoneuid"]
+            if uid:
+                account_uids.append(uid)
             account = _key(record["cardnumber"])
             if account not in emails and account not in phones:
                 continue
@@ -381,7 +385,7 @@ def build_b2_exports(
         summaries.append({"Group": group, "Accounts exported": len(rows), **_contact_summary(database, contacts),
                           **{f"{code} accounts": sum(row["CHCode"] == code for row in rows) for _, code in COLLECTION_AGENTS}})
         files.append(_log_file(names[group], B2_TEMPLATE_HEADERS, rows, encoding))
-    return B2MatchResult(_bundle(files, summaries), stats, audit)
+    return B2MatchResult(_bundle(files, summaries), stats, audit, account_uids)
 
 
 def build_b4_exports(

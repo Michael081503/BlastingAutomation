@@ -324,6 +324,34 @@ class Upload(BytesIO):
 
 
 class B2AppTests(unittest.TestCase):
+    def test_uid_download_includes_matched_accounts_without_contacts(self):
+        raw = workbook_data(RAW_HEADERS, [
+            ['00001', '0001', 'MC', 2, None, None, None, None],
+            ['00002', '0002', 'BEL', 2, None, None, None, None],
+            ['00003', '0003', 'MC', 2, None, None, None, None],
+            ['00004', '0004', 'MC', 4, None, None, None, None],
+        ], sheet_name='SBC')
+        grid = workbook_data(['Account No.', 'Financing/Card No.', 'Old I.C.'], [
+            ['00001', '0001', '000000001234567890'],
+            ['00002', '0002', 'BEL-UID'],
+            ['00001', '0001', '000000001234567890'],
+            ['00003', '0003', None],
+            ['00004', '0004', 'OTHER-BUCKET'],
+            ['00005', '0005', 'UNMATCHED'],
+        ], sheet_name='Sheet')
+        uploads = {'b2_database_upload': Upload('database.xlsx', raw), 'b2_grid_upload': Upload('list.xlsx', grid)}
+        with patch('streamlit.file_uploader', side_effect=lambda label, **kw: uploads.get(kw['key'])), \
+                patch('b2_page.render_agent_availability', return_value=COLLECTION_AGENTS), \
+                patch('streamlit.download_button') as download:
+            app = AppTest.from_file(str(ROOT / 'pages' / 'NEGATIVE_B2.py')).run(timeout=20)
+            self.assertFalse(app.exception)
+            download.assert_called_once()
+            self.assertEqual(download.call_args.kwargs['key'], 'b2_uid_csv')
+            _, data, filename = download.call_args.args
+            self.assertEqual(filename, 'NEGATIVE B2 - index_one_uid.csv')
+            self.assertEqual(list(csv.reader(StringIO(data.decode('cp1252')))),
+                             [['index_one_uid'], ['000000001234567890'], ['BEL-UID']])
+
     def test_daily_availability_reassigns_outputs_and_blocks_stale_downloads_when_empty(self):
         raw, grid = fixtures()
         uploads = {'b2_database_upload': Upload('database.xlsx', raw),

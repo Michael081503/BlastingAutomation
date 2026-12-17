@@ -146,6 +146,7 @@ class B4MatchingTests(unittest.TestCase):
         self.assertEqual(result.stats["Duplicate account rows removed"], 1)
         self.assertEqual(result.stats["Conflicting or ambiguous keys"], 1)
         self.assertEqual(result.stats["Unmatched rows"], 1)
+        self.assertEqual(result.account_uids, ["IC1", "IC3", "IC4", "IC2"])
         output = {row["primary_key"]: row for file in result.bundle.files for row in rows(file)}
         self.assertEqual((output["00001"]["email"], output["00001"]["phone"]), ("first@example.com", "9171234567"))
         self.assertEqual(output["00001"]["Terms"], "000000000000000001")
@@ -214,7 +215,7 @@ class B4PageTests(unittest.TestCase):
             self.assertNotEqual(current['signature'], original['signature'])
             self.assertEqual({row['CHCode'] for file in current['matched'].bundle.files for row in rows(file)},
                              {COLLECTION_AGENTS[0][1]})
-            self.assertEqual(len(app.get('download_button')), 3)
+            self.assertEqual(len(app.get('download_button')), 4)
             availability.return_value = None
             uploader.reset_mock()
             app.run(timeout=20)
@@ -241,7 +242,7 @@ class B4PageTests(unittest.TestCase):
             self.assertEqual([file.count for file in result.bundle.files], [1, 1])
             self.assertEqual(rows(result.bundle.files[0])[0]['phone'], '9181234567')
             self.assertEqual(rows(result.bundle.files[0])[0]['email'], 'first@example.com')
-            self.assertEqual(len(app.get('download_button')), 3)
+            self.assertEqual(len(app.get('download_button')), 4)
 
     def test_b2_only_database_explains_zero_rows_and_never_offers_empty_downloads(self):
         _, grid = fixtures()
@@ -263,7 +264,7 @@ class B4PageTests(unittest.TestCase):
             app.run(timeout=20)
             self.assertEqual(len(app.error), 0)
             self.assertEqual([file.count for file in app.session_state["b4_result"]["matched"].bundle.files], [2, 1])
-            self.assertEqual(len(app.get("download_button")), 3)
+            self.assertEqual(len(app.get("download_button")), 4)
             uploads["b4_database_upload"] = Upload("daily database.xlsx", wrong_raw)
             app.run(timeout=20)
             self.assertEqual(len(app.get("download_button")), 0)
@@ -288,7 +289,8 @@ class B4PageTests(unittest.TestCase):
             app = AppTest.from_file(str(ROOT / "pages" / "NEGATIVE_B2.py")).run(timeout=20)
             self.assertEqual(len(app.exception), 0)
             self.assertEqual(prepare.call_count, 1)
-            self.assertEqual(len(app.get("download_button")), 3)
+            self.assertEqual(len(app.get("download_button")), 4)
+            self.assertTrue(any(button.proto.label == "Download B4 index_one_uid CSV" for button in app.get("download_button")))
             self.assertFalse(any(widget.key == "b4_prepare" for widget in app.button))
             self.assertTrue(all(not panel.proto.expanded for panel in app.expander))
             self.assertFalse(any(panel.label == "B4 details" for panel in app.expander))

@@ -19,13 +19,13 @@ from b2_matching import (
     is_datagrid_sheet, is_sbc_database_sheet, matching_sheet_score, validate_b2_source,
 )
 from export_config import AUTOSTAT_B2_FILENAMES, AUTOSTAT_B4_FILENAMES, COLLECTION_AGENTS
-from exports import EXCEL_SAFE_CSV_VERSION, build_csv_zip, build_export_csv
+from exports import EXCEL_SAFE_CSV_VERSION, build_account_uid_csv, build_csv_zip, build_export_csv
 from folder_output import MANILA_TIMEZONE
 from upload_state import upload_widget_key
 
 
 B4_PAGE_VERSION = 2
-B2_COMPACT_DOWNLOADS_VERSION = 1
+B2_COMPACT_DOWNLOADS_VERSION = 2
 ZIP_FORMAT_VERSION = 1
 BROWSER_DOWNLOADS_ONLY_VERSION = 1
 B2_B4_CSV_PROTECTION_VERSION = 1
@@ -184,11 +184,18 @@ def render_b2_page(*, datagrid_upload=None, encoding: str | None = None, bucket:
         try:
             with st.spinner(f"Preparing {bucket_label} downloads..."):
                 builder = build_b2_exports if bucket == 2 else build_b4_exports
-                prepared["matched"] = builder(sources[0], None if database_only else sources[1], encoding=encoding, agents=agents)
+                matched = builder(sources[0], None if database_only else sources[1], encoding=encoding, agents=agents)
+                prepared["matched"] = matched
         except AutomationError as exc:
             prepared["error"] = str(exc)
         except Exception:
             prepared["error"] = "The workbooks could not be processed. Check the selected sheets and header rows in Options."
+        else:
+            if matched.account_uids:
+                try:
+                    prepared["uid_csv"] = build_account_uid_csv(matched.account_uids, encoding=encoding)
+                except AutomationError as exc:
+                    prepared["uid_error"] = str(exc)
         st.session_state[result_key] = prepared
     if "error" in prepared:
         st.error(prepared["error"])
@@ -206,6 +213,13 @@ def render_b2_page(*, datagrid_upload=None, encoding: str | None = None, bucket:
             if file.count:
                 st.download_button(f"Download {file.filename}", partial(build_export_csv, file), file.filename, mime="text/csv",
                                    key=f"{prefix}download_{index}", on_click="ignore")
+    if "uid_csv" in prepared:
+        st.download_button(
+            f"Download {bucket_label} index_one_uid CSV", prepared["uid_csv"], f"NEGATIVE {bucket_label} - index_one_uid.csv",
+            mime="text/csv", key=f"{prefix}uid_csv", on_click="ignore",
+        )
+    elif "uid_error" in prepared:
+        st.warning(prepared["uid_error"])
     with st.container(key=f"{prefix}details_section"):
         st.subheader(f"{bucket_label} details")
         st.dataframe(pd.DataFrame(bundle.summary), hide_index=True, width="stretch")

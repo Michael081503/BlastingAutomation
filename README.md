@@ -181,6 +181,8 @@ DataGrid Old I.C. supplies `index_one_uid`. Database Name, Total Outstanding, As
 
 Review matching and contact counts, preview either group, and download the CSVs or their ZIP. B2 names are configurable in `AUTOSTAT_B2_FILENAMES` in `export_config.py`.
 
+Each B2 and B4 section also offers a separate CSV with a single `index_one_uid` column. It includes available IDs for matched CARDS and BEL accounts, including accounts without valid contacts, and omits blank IDs.
+
 B2 and B4 campaign CSV downloads, including every file in their ZIPs, use the same Excel protection as GEO/RECO: a leading tab keeps `primary_key`, `cardnumber`, and phone values as text when Excel opens and resaves the CSV. `index_one_uid` values have no added tab, space, or other prefix. This preserves leading zeros and account digits beyond Excel's numeric precision limit in the protected columns. Previews retain the original values, and AUTOSTAT removes the surrounding tab when reading identifiers and contacts. Generate fresh downloads from the original source workbooks; this cannot recover digits already changed by Excel in older CSVs.
 
 ### B4 matching on the NEGATIVE B2 & B4 page

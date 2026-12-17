@@ -98,6 +98,7 @@ class SpmEndorsementTests(unittest.TestCase):
         self.assertEqual(set(output), {"0001", "0003"})
         self.assertEqual(output["0001"]["index_one_uid"], "SPM-1")
         self.assertEqual(output["0003"]["index_one_uid"], "LIST-REFERENCE")
+        self.assertEqual(result.account_uids, ["LIST-REFERENCE", "SPM-1"])
         self.assertEqual(result.stats["DataGrid rows"], 2)
 
     def test_zero_masks_and_long_text_identifiers_survive_database_only_generation(self):
@@ -138,7 +139,9 @@ class SpmEndorsementPageTests(unittest.TestCase):
             self.assertEqual(len(app.error), 0)
             original = app.session_state["b4_result"]
             self.assertEqual([file.count for file in original["matched"].bundle.files], [2, 1])
-            self.assertEqual(len(app.get("download_button")), 3)
+            self.assertEqual(len(app.get("download_button")), 4)
+            self.assertEqual(list(csv.reader(StringIO(original["uid_csv"].decode("cp1252")))),
+                             [["index_one_uid"], ["SPM-1"], ["SPM-6"], ["SPM-2"]])
             app.run(timeout=20)
             self.assertEqual(app.session_state["b4_result"]["signature"], original["signature"])
             uploads["b4_database_upload"] = Upload(workbook_data(records=[RECORDS[1]]))

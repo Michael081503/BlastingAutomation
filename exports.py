@@ -9,6 +9,7 @@ import os
 import unicodedata
 from datetime import date, datetime
 from collections import Counter, defaultdict
+from collections.abc import Iterable
 from dataclasses import dataclass
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -330,6 +331,14 @@ class AccountUidArchive:
     missing_ids: int
 
 
+def build_account_uid_csv(uids: Iterable[str], *, encoding: str) -> bytes:
+    text = StringIO(newline="")
+    writer = csv.writer(text)
+    writer.writerow((CAMPAIGN_SOURCE_UID_HEADER,))
+    writer.writerows((uid,) for uid in uids)
+    return _encode_csv(text.getvalue(), encoding)
+
+
 def build_account_uid_zip(
     workbooks: list[tuple[str, bytes]], *, excel: bool = False, encoding: str = "cp1252",
 ) -> AccountUidArchive:
@@ -361,11 +370,9 @@ def build_account_uid_zip(
                 if filename.casefold() in filenames:
                     raise AutomationError("Give each account ID export a unique filename.")
                 filenames.add(filename.casefold())
-                text = StringIO(newline="")
-                writer = csv.writer(text)
-                writer.writerow((CAMPAIGN_SOURCE_UID_HEADER,))
-                writer.writerows((record["indexoneuid"],) for record in records)
-                contents = _encode_csv(text.getvalue(), "utf-8-sig" if excel else encoding)
+                contents = build_account_uid_csv(
+                    (record["indexoneuid"] for record in records), encoding="utf-8-sig" if excel else encoding,
+                )
                 if excel:
                     workbook = Workbook(write_only=True)
                     write_text_csv_sheet(workbook, contents, "Accounts", text_headers=(CAMPAIGN_SOURCE_UID_HEADER,))
